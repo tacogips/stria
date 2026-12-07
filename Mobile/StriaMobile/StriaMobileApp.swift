@@ -34,7 +34,7 @@ struct StriaMobileApp: App {
         }
       }
       .preferredColorScheme(appearance.colorScheme)
-      .tint(.accentColor)
+      .tint(Flat.accent)
     }
   }
 }
@@ -49,11 +49,21 @@ extension Appearance {
   }
 }
 
-/// Opaque system fills and square borders match the Mac app's flat style.
+/// Adaptive paper surfaces and the ink and coral colors from the Stria icon.
 enum Flat {
   static let panel = Color(uiColor: .systemBackground)
   static let assistantBubble = Color(uiColor: .secondarySystemBackground)
   static let border = Color(uiColor: .separator)
+  static let canvas = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+      ? UIColor(red: 0.10, green: 0.11, blue: 0.13, alpha: 1)
+      : UIColor(red: 0.96, green: 0.95, blue: 0.93, alpha: 1)
+  })
+  static let accent = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+      ? UIColor(red: 0.67, green: 0.79, blue: 0.99, alpha: 1)
+      : UIColor(red: 0.13, green: 0.29, blue: 0.47, alpha: 1)
+  })
   /// Deep ink blue: user bubbles, the send button and the tab capsule.
   static let ink = Color(uiColor: UIColor { traits in
     traits.userInterfaceStyle == .dark

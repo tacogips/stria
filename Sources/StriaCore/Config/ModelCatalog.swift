@@ -1,35 +1,33 @@
 import Foundation
 
-/// Curated models per vendor (the first entry of a list is the suggested
-/// default). Kept in code rather than a resource bundle so the signed
-/// Stria.app and the CLI need no SwiftPM resource bundle beside them. The
-/// vendor lists follow konjac's ProviderModels.json; Claude ids follow
-/// Anthropic's current catalog. The Settings window offers only the chosen
-/// vendor's models; API vendors can also be refreshed live
-/// (`GatewayModelCatalogService`), and any id can still be typed as custom.
+/// Curated model IDs for chat, PDF OCR, and summaries. The first entry is
+/// the suggested default for a new vendor selection. Settings can merge
+/// live API results and keep a saved or custom model ID.
 public enum ModelCatalog {
-  public static let updatedAt = "2026-10-04"
+  public static let updatedAt = "2026-11-22"
+
+  private static let claude = [
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"
+  ]
+  private static let gpt = [
+    "gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"
+  ]
+  private static let gemini = [
+    "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"
+  ]
 
   private static let vendors: [String: [String]] = [
-    "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001"],
-    "claude-code": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001"],
-    "openai": ["gpt-6-luna", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"],
-    "codex": ["gpt-6-luna", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"],
-    "gemini": ["gemini-3.5-flash-lite", "gemini-3.8-flash"],
+    "anthropic": claude,
+    "claude-code": claude,
+    "openai": gpt,
+    "codex": gpt,
+    "gemini": gemini,
+    // OpenRouter uses its own IDs for Claude releases.
     "openrouter": [
-      "anthropic/claude-opus-5-5",
-      "anthropic/claude-sonnet-5-5",
-      "anthropic/claude-fable-5-1",
-      "anthropic/claude-haiku-4-5-20251001",
-      "openai/gpt-6-luna",
-      "openai/gpt-6.1-sol",
-      "openai/gpt-6-sol",
-      "openai/gpt-6-astra",
-      "google/gemini-3.5-flash-lite",
-      "google/gemini-3.8-flash"
-    ],
-    "cursor": [],
-    "cursor-api": []
+      "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-fable-5.2", "anthropic/claude-haiku-5.5"
+    ] + gpt.map { "openai/\($0)" } + gemini.map { "google/\($0)" },
+    "cursor": ["composer-2.5"],
+    "cursor-api": ["composer-2.5"]
   ]
 
   public static func models(for vendor: String) -> [String] {

@@ -8,6 +8,7 @@ struct MobileSettingsView: View {
   var showingVendors = false
   @Environment(\.dismiss) private var dismiss
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.default
+  @AppStorage(PageNavigationPosition.storageKey) private var pageNavigationPosition = PageNavigationPosition.default
   @State private var choosingFolder = false
   @State private var vendorNavigation = false
   @State private var folderError: String?
@@ -19,12 +20,21 @@ struct MobileSettingsView: View {
         summarySection
         VoiceInputSettingsSection(settings: settings)
         MobileAPIKeySection(settings: settings)
-        Section("System Prompt") {
-          TextEditor(text: $settings.agentSystemPrompt).frame(minHeight: 160).accessibilityLabel("System prompt")
-          Button("Reset System Prompt") { settings.resetSystemPrompt() }
+        Section("Agent Chat") {
           Toggle("Summarize conversations automatically", isOn: $settings.agentAutoSummarize)
+          DisclosureGroup("System Prompt") {
+            TextEditor(text: $settings.agentSystemPrompt).frame(minHeight: 160).accessibilityLabel("System prompt")
+            Button("Reset System Prompt") { settings.resetSystemPrompt() }
+          }
         }
         syncSection
+        Section("Reader") {
+          Picker("Page Buttons", selection: $pageNavigationPosition) {
+            ForEach(PageNavigationPosition.allCases, id: \.self) { position in
+              Text(position.title).tag(position)
+            }
+          }
+        }
         Section("Appearance") {
           Picker("Appearance", selection: $appearance) {
             Text("System").tag(Appearance.system)
@@ -34,9 +44,9 @@ struct MobileSettingsView: View {
         }
         if let error = settings.error { Section { Text(error).foregroundStyle(.red) } }
       }
-      .listStyle(.plain)
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
-      .background(Flat.panel)
+      .background(Flat.canvas)
       .navigationTitle("Settings")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { settings.load(); dismiss() } }
@@ -73,10 +83,12 @@ struct MobileSettingsView: View {
       if SettingsViewModel.needsModel(settings.ocrVendor) {
         ModelField(settings: settings, vendor: settings.ocrVendor, model: $settings.ocrModel)
       }
-      Stepper("Format retries: \(settings.ocrFormatRetries)", value: $settings.ocrFormatRetries, in: 0...5)
       Toggle("Run automatically on import", isOn: $settings.ocrAutoRunOnImport)
-      TextEditor(text: $settings.ocrPrompt).frame(minHeight: 140).accessibilityLabel("OCR prompt")
-      Button("Reset OCR Prompt") { settings.resetOCRPrompt() }
+      DisclosureGroup("Advanced OCR Options") {
+        Stepper("Format retries: \(settings.ocrFormatRetries)", value: $settings.ocrFormatRetries, in: 0...5)
+        TextEditor(text: $settings.ocrPrompt).frame(minHeight: 140).accessibilityLabel("OCR prompt")
+        Button("Reset OCR Prompt") { settings.resetOCRPrompt() }
+      }
     }
   }
 
@@ -95,8 +107,10 @@ struct MobileSettingsView: View {
         ForEach(settings.summaryLanguageOptions, id: \.self) { Text(PageSummaryLanguage.displayName($0)).tag($0) }
       }
       Toggle("Run automatically after OCR", isOn: $settings.summaryAutoRun)
-      TextEditor(text: $settings.summaryPrompt).frame(minHeight: 140).accessibilityLabel("Summary prompt")
-      Button("Reset Summary Prompt") { settings.resetSummaryPrompt() }
+      DisclosureGroup("Summary Prompt") {
+        TextEditor(text: $settings.summaryPrompt).frame(minHeight: 140).accessibilityLabel("Summary prompt")
+        Button("Reset Summary Prompt") { settings.resetSummaryPrompt() }
+      }
     }
   }
 

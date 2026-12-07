@@ -1,5 +1,11 @@
 import Foundation
 
+public enum ActiveThreadPreference: Equatable, Sendable {
+  case unset
+  case newChat
+  case thread(String)
+}
+
 public struct StriaLibrary: Sendable {
   public let environment: StriaEnvironment
   public let store: StriaStore
@@ -26,6 +32,29 @@ public struct StriaLibrary: Sendable {
   public func setLastAgentSelection(_ selection: AgentSelection?) async throws {
     try await store.setMeta(AgentSelection.vendorKey, selection?.vendor)
     try await store.setMeta(AgentSelection.modelKey, selection?.model)
+  }
+
+  public static func activeThreadMetaKey(documentId: String) -> String {
+    "agent.lastThread.\(documentId)"
+  }
+
+  public func lastActiveThread(documentId: String) async throws -> ActiveThreadPreference {
+    guard let value = try await store.meta(Self.activeThreadMetaKey(documentId: documentId)) else {
+      return .unset
+    }
+    return value.isEmpty ? .newChat : .thread(value)
+  }
+
+  public func setLastActiveThread(documentId: String, preference: ActiveThreadPreference) async throws {
+    let key = Self.activeThreadMetaKey(documentId: documentId)
+    switch preference {
+    case .unset:
+      try await store.setMeta(key, nil)
+    case .newChat:
+      try await store.setMeta(key, "")
+    case .thread(let threadId):
+      try await store.setMeta(key, threadId)
+    }
   }
 
   /// Validates and writes the configuration, then makes it current for every

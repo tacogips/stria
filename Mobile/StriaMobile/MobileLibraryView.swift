@@ -37,46 +37,26 @@ struct MobileLibraryView: View {
   @Bindable var model: MobileModel
   @State private var importing = false
   @State private var removing: LibraryRow?
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private var usesGrid: Bool {
+    UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular && !typeSize.isAccessibilitySize
+  }
 
   var body: some View {
-    List {
-      if model.sync.isSyncing {
-        HStack { ProgressView(); Text("Syncing with iCloud Drive") }.font(.caption)
-      } else if let error = model.sync.lastError {
-        Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-      }
-      if model.library.isImporting { ProgressView("Importing PDF…") }
-      ForEach(model.library.rows) { row in
-        Button { Task { await model.open(documentId: row.id) } } label: {
-          HStack(spacing: 12) {
-            PageThumbnail(image: model.library.thumbnails[row.id])
-            VStack(alignment: .leading, spacing: 6) {
-              Text(row.title).font(.headline).foregroundStyle(.primary)
-              Text("\(row.pageCount) pages").font(.caption).foregroundStyle(.secondary)
-              HStack {
-                Label("OCR \(row.ocr.done)/\(row.pageCount)", systemImage: "text.viewfinder")
-                Label("Summary \(row.summaries?.done ?? 0)/\(row.pageCount)", systemImage: "text.alignleft")
-              }
-              .font(.caption2).foregroundStyle(.secondary)
-              if row.isBusy { ProgressView() }
-            }
-          }
-        }
-        .task(id: row.importStatus) { await model.library.loadThumbnail(documentId: row.id) }
-        .swipeActions {
-          Button("Remove", role: .destructive) { removing = row }.tint(.red)
-        }
-      }
-    }
-    .listStyle(.plain)
-    .overlay {
+    Group {
       if model.library.rows.isEmpty && !model.library.isImporting {
-        ContentUnavailableView("Your PDF Library", systemImage: "books.vertical",
-                               description: Text("Tap + to import PDFs from Files."))
+        emptyLibrary
+      } else if usesGrid {
+        libraryGrid
+      } else {
+        libraryList
       }
     }
-    .navigationTitle("Stria")
-    .searchable(text: Binding(get: { model.search.query }, set: { model.search.query = $0 }), prompt: "Search OCR across PDFs")
+    .background(Flat.canvas)
+    .navigationTitle("Library")
+    .searchable(text: Binding(get: { model.search.query }, set: { model.search.query = $0 }), prompt: "Search text in PDFs")
     .onSubmit(of: .search) { Task { await model.search.search(for: model.search.query) } }
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
@@ -105,10 +85,135 @@ struct MobileLibraryView: View {
       }
     }
   }
+
+  private var emptyLibrary: some View {
+    VStack(spacing: 16) {
+      libraryStatus
+      ContentUnavailableView {
+        Label("Your PDF Library", systemImage: "books.vertical")
+          .foregroundStyle(Flat.accent)
+      } description: {
+        Text("Add a PDF from Files to start reading.")
+      } actions: {
+        Button { importing = true } label: { Label("Import PDF", systemImage: "plus") }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.large)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var libraryList: some View {
+    List {
+      libraryStatus
+        .listRowBackground(Color.clear)
+      ForEach(model.library.rows) { row in
+        documentButton(row, card: false)
+          .swipeActions {
+            Button("Remove", role: .destructive) { removing = row }
+          }
+      }
+    }
+    .listStyle(.insetGrouped)
+    .scrollContentBackground(.hidden)
+  }
+
+  private var libraryGrid: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        libraryStatus
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: 260), spacing: 18, alignment: .topLeading)],
+                  alignment: .leading, spacing: 18) {
+          ForEach(model.library.rows) { row in
+            documentButton(row, card: true)
+          }
+        }
+      }
+      .frame(maxWidth: 1140, alignment: .leading)
+      .padding(.horizontal, 24)
+      .padding(.vertical, 18)
+      .frame(maxWidth: .infinity)
+    }
+  }
+
+  @ViewBuilder private var libraryStatus: some View {
+    if model.sync.isSyncing {
+      Label("Syncing with iCloud Drive", systemImage: "icloud").font(.footnote)
+    } else if let error = model.sync.lastError {
+      Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+    }
+    if model.library.isImporting { ProgressView("Importing PDF…") }
+  }
+
+  private func documentButton(_ row: LibraryRow, card: Bool) -> some View {
+    Button { Task { await model.open(documentId: row.id) } } label: {
+      if card {
+        VStack(alignment: .leading, spacing: 10) {
+          PageThumbnail(image: model.library.thumbnails[row.id], width: 100, height: 132)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Flat.assistantBubble, in: RoundedRectangle(cornerRadius: 10))
+          documentDetails(row)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Flat.panel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Flat.border.opacity(0.35)) }
+      } else {
+        HStack(spacing: 12) {
+          PageThumbnail(image: model.library.thumbnails[row.id])
+          documentDetails(row)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.forward")
+            .font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .contextMenu {
+      Button("Remove", systemImage: "trash", role: .destructive) { removing = row }
+    }
+    .task(id: row.importStatus) { await model.library.loadThumbnail(documentId: row.id) }
+  }
+
+  private func documentDetails(_ row: LibraryRow) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text(row.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
+      Text(row.pageCount == 1 ? "1 page" : "\(row.pageCount) pages").font(.subheadline).foregroundStyle(.secondary)
+      if row.isBusy {
+        ProgressView("Processing PDF…").font(.caption)
+      } else {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 10) { documentStatus(row) }
+          VStack(alignment: .leading, spacing: 4) { documentStatus(row) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func documentStatus(_ row: LibraryRow) -> some View {
+    switch row.ocrState {
+    case .complete: Label("Searchable", systemImage: "checkmark.circle")
+    case .notStarted: Label("Text not indexed", systemImage: "text.viewfinder")
+    case .partial: Label("Text \(row.ocr.done)/\(row.pageCount)", systemImage: "text.viewfinder")
+    case .hasFailures: Label("Text \(row.ocr.failed) failed", systemImage: "exclamationmark.circle")
+    }
+    if let counts = row.summaries, counts.done > 0 {
+      Label("Summary \(counts.done)/\(row.pageCount)", systemImage: "text.alignleft")
+    }
+  }
 }
 
 struct PageThumbnail: View {
   let image: CGImage?
+  var width: CGFloat = 48
+  var height: CGFloat = 64
 
   var body: some View {
     Group {
@@ -118,9 +223,10 @@ struct PageThumbnail: View {
         Image(systemName: "doc.richtext").font(.title).foregroundStyle(.secondary)
       }
     }
-    .frame(width: 54, height: 72)
-    .background(Flat.assistantBubble)
-    .overlay(Rectangle().stroke(Flat.border, lineWidth: 1))
+    .frame(width: width, height: height)
+    .background(Flat.panel, in: RoundedRectangle(cornerRadius: 4))
+    .clipShape(RoundedRectangle(cornerRadius: 4))
+    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Flat.border.opacity(0.55)) }
     .accessibilityHidden(true)
   }
 }

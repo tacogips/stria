@@ -77,7 +77,11 @@ extension StriaStore {
       let statement = try database.prepare("DELETE FROM documents WHERE id=?")
       try statement.bind(id, at: 1)
       _ = try statement.step()
-      return database.changes > 0
+      let deleted = database.changes > 0
+      if deleted {
+        try setMeta(StriaLibrary.activeThreadMetaKey(documentId: id), nil)
+      }
+      return deleted
     }
   }
 

@@ -224,4 +224,198 @@ import Testing
     await reader.close()
   }
 }
+
+@Test func reopeningBookPreservesConversationSessionAndReadingPosition() async throws {
+  try await withAppModelDataRoot { paths in
+    let fakeAgent = FakeAgentService()
+    await fakeAgent.enqueue(.success("Answer one"))
+    await fakeAgent.enqueue(.success("Answer two"))
+    let (library, sourceA) = try makeAppModelFixture(paths: paths, pageTexts: ["A1", "A2", "A3"], agent: fakeAgent)
+    let sourceB = paths.root.appendingPathComponent("book-b.pdf")
+    try SamplePDFFactory.makePDF(at: sourceB, pages: ["B1", "B2"])
+    let docA = try await library.importDocument(at: sourceA, runOCR: false).document
+    let docB = try await library.importDocument(at: sourceB, runOCR: false).document
+
+    let app = AppModel(library: library, debounce: .seconds(5))
+    await app.open(documentId: docA.id)
+    let readerA = try #require(app.reader)
+    let agentA = try #require(app.agent)
+    readerA.pageDidChange(to: 2)
+    agentA.input = "First question about A"
+    await agentA.send()
+    let threadA = try #require(agentA.threadId)
+    #expect(agentA.transcript.count == 2)
+
+    // Return to book list and open another book, then return to Book A.
+    await app.showLibrary()
+    await app.open(documentId: docB.id)
+    let agentB = try #require(app.agent)
+    #expect(agentB.isNewChat)
+    agentB.input = "Question about B"
+    await agentB.send()
+    let threadB = try #require(agentB.threadId)
+    #expect(threadB != threadA)
+
+    await app.showLibrary()
+    await app.open(documentId: docA.id)
+    let reopenedReader = try #require(app.reader)
+    let reopenedAgent = try #require(app.agent)
+    #expect(reopenedReader.currentPage == 2)
+    #expect(reopenedReader.requestedPage == 2)
+    #expect(reopenedAgent.threadId == threadA)
+    #expect(reopenedAgent.transcript.count == 2)
+    #expect(!reopenedAgent.isNewChat)
+
+    // Follow-up in reopened Book A continues the same session with prior history.
+    reopenedAgent.input = "Follow-up about A"
+    await reopenedAgent.send()
+    #expect(reopenedAgent.threadId == threadA)
+    #expect(reopenedAgent.transcript.count == 4)
+    let lastRequest = try #require(await fakeAgent.requests.last)
+    #expect(lastRequest.history.map(\.content) == ["First question about A", "Answer one"])
+
+    // Explicit New Chat persists across book list round-trip.
+    reopenedAgent.newChat()
+    await app.showLibrary()
+    await app.open(documentId: docA.id)
+    let afterNewChat = try #require(app.agent)
+    #expect(afterNewChat.isNewChat)
+    #expect(afterNewChat.threadId == nil)
+
+    // Resuming a thread persists it again.
+    #expect(await afterNewChat.resumePreviousChat())
+    #expect(afterNewChat.threadId == threadA)
+    await app.showLibrary()
+    await app.open(documentId: docA.id)
+    #expect(app.agent?.threadId == threadA)
+
+    await app.showLibrary()
+    _ = try await library.store.deleteDocument(id: docA.id)
+    #expect(try await library.lastActiveThread(documentId: docA.id) == .unset)
+  }
+}
+
+@Test func failedNewChatDoesNotLeakThreadIdAndExistingThreadSurvivesError() async throws {
+  try await withAppModelDataRoot { paths in
+    let fakeAgent = FakeAgentService()
+    await fakeAgent.enqueue(.failure(.unavailable("missing key")))
+    await fakeAgent.enqueue(.success("ok answer"))
+    await fakeAgent.enqueue(.failure(.unavailable("temporary outage")))
+    let (library, source) = try makeAppModelFixture(paths: paths, pageTexts: ["one"], agent: fakeAgent)
+    let doc = try await library.importDocument(at: source, runOCR: false).document
+    let reader = ReaderViewModel(library: library, documentId: doc.id)
+    try await reader.open()
+    let pane = AgentPaneViewModel(library: library, reader: reader)
+
+    // Failure on a brand-new chat restores threadId to nil so isNewChat stays true.
+    pane.input = "will fail"
+    await pane.send()
+    #expect(pane.threadId == nil)
+    #expect(pane.isNewChat)
+    #expect(pane.transcript.isEmpty)
+
+    // After a real exchange, a subsequent unavailable error keeps the thread intact.
+    pane.input = "real question"
+    await pane.send()
+    let activeThread = try #require(pane.threadId)
+    #expect(pane.transcript.count == 2)
+
+    pane.input = "follow-up during outage"
+    await pane.send()
+    #expect(pane.threadId == activeThread)
+    #expect(pane.transcript.count == 2)
+    #expect(pane.notice == "temporary outage")
+
+    // Refreshing after sync reloads the open transcript without losing the session.
+    await pane.refreshAfterSync()
+    #expect(pane.threadId == activeThread)
+    #expect(pane.transcript.count == 2)
+    await reader.close()
+  }
+}
+
+@Test func unsetPreferenceRestoresLatestSyncedThread() async throws {
+  try await withAppModelDataRoot { paths in
+    let (library, source) = try makeAppModelFixture(paths: paths, pageTexts: ["one", "two"])
+    let doc = try await library.importDocument(at: source, runOCR: false).document
+    let response = try await library.ask(AskRequest(question: "synced question", context: .page(docId: doc.id, page: 1)))
+    #expect(try await library.lastActiveThread(documentId: doc.id) == .unset)
+
+    let reader = ReaderViewModel(library: library, documentId: doc.id)
+    try await reader.open()
+    let pane = AgentPaneViewModel(library: library, reader: reader)
+    await pane.restoreLastConversation()
+    #expect(pane.threadId == response.threadId)
+    #expect(pane.transcript.count == 2)
+    await reader.close()
+  }
+}
+
+@Test func capturesSupportSwitchingAndMidChatContextUpdates() async throws {
+  try await withAppModelDataRoot { paths in
+    let fakeAgent = FakeAgentService()
+    let (library, source) = try makeAppModelFixture(paths: paths, pageTexts: ["P1", "P2", "P3"], agent: fakeAgent)
+    let doc = try await library.importDocument(at: source, runOCR: false).document
+    let reader = ReaderViewModel(library: library, documentId: doc.id)
+    try await reader.open()
+    let pane = AgentPaneViewModel(library: library, reader: reader)
+
+    let captureA = try reader.addCapture(page: 1, pngData: Data([0x89, 0x50, 0x4E, 0x47]))
+    let captureB = try reader.addCapture(page: 2, pngData: Data([0x89, 0x50, 0x4E, 0x47, 0x01]))
+    #expect(reader.captures.count == 2)
+    #expect(FileManager.default.fileExists(atPath: captureA.imageURL.path))
+    #expect(reader.activeCapture == nil)
+
+    // Turn 1: starts on page 1 without capture.
+    reader.pageDidChange(to: 1)
+    pane.scope = .page
+    pane.input = "Turn 1 on page 1"
+    await pane.send()
+    let threadId = try #require(pane.threadId)
+    let firstRequest = try #require(await fakeAgent.requests.last)
+    #expect(firstRequest.contextPages.map(\.page) == [1])
+    #expect(firstRequest.captures.isEmpty)
+
+    // Turn 2 (mid-chat): move to page 3, open Capture A, enable capture context.
+    reader.pageDidChange(to: 3)
+    reader.toggleCapture(captureA.id)
+    #expect(reader.activeCapture?.id == captureA.id)
+    pane.includeActiveCapture = true
+    #expect(pane.scopeDescription == "Sees page 3, plus capture (p. 1)")
+    pane.input = "Compare with capture A"
+    await pane.send()
+    #expect(pane.threadId == threadId)
+    let secondRequest = try #require(await fakeAgent.requests.last)
+    #expect(secondRequest.contextPages.contains { $0.page == 3 })
+    #expect(secondRequest.captures.map(\.imagePath) == [captureA.imageURL])
+    #expect(secondRequest.history.count == 2)
+
+    // Turn 3 (mid-chat): switch directly to Capture B and change scope to nearby.
+    reader.toggleCapture(captureB.id)
+    #expect(reader.activeCapture?.id == captureB.id)
+    pane.scope = .nearby
+    pane.input = "Now compare with capture B"
+    await pane.send()
+    #expect(pane.threadId == threadId)
+    let thirdRequest = try #require(await fakeAgent.requests.last)
+    #expect(thirdRequest.captures.map(\.imagePath) == [captureB.imageURL])
+    #expect(thirdRequest.history.count == 4)
+
+    // Turn 4 (mid-chat): close capture -> no capture attached even with flag enabled.
+    reader.toggleCapture(captureB.id)
+    #expect(reader.activeCapture == nil)
+    pane.input = "Without capture"
+    await pane.send()
+    let fourthRequest = try #require(await fakeAgent.requests.last)
+    #expect(fourthRequest.captures.isEmpty)
+
+    // Removing a capture deletes its file and clears activeCaptureID.
+    reader.selectCapture(captureA.id)
+    reader.removeCapture(captureA.id)
+    #expect(reader.activeCapture == nil)
+    #expect(reader.captures.map(\.id) == [captureB.id])
+    #expect(!FileManager.default.fileExists(atPath: captureA.imageURL.path))
+    await reader.close()
+  }
+}
 }

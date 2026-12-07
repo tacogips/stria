@@ -31,6 +31,7 @@ struct AskCoordinator: Sendable {
       question: request.question,
       systemPrompt: systemPrompt(for: request.context, vendor: selection.vendor),
       contextPages: contextPages,
+      captures: request.captures,
       history: history,
       settings: settings
     )
@@ -49,7 +50,7 @@ struct AskCoordinator: Sendable {
       let message = SecretRedactor.truncate(error.localizedDescription)
       let finishedAt = environment.clock()
       let run = makeRun(id: runId, context: request.context, settings: settings, refs: refs,
-                        status: .failed, error: message, startedAt: startedAt, finishedAt: finishedAt)
+                        captureCount: request.captures.count, status: .failed, error: message, startedAt: startedAt, finishedAt: finishedAt)
       let anchor = anchor(for: request.context)
       try await store.persistAskExchange(AskExchange(
         threadId: threadId, newThread: thread, question: request.question, anchorDocumentId: anchor.docId,
@@ -62,7 +63,7 @@ struct AskCoordinator: Sendable {
 
     let finishedAt = environment.clock()
     let run = makeRun(id: runId, context: request.context, settings: settings, refs: refs,
-                      status: .ok, error: nil, startedAt: startedAt, finishedAt: finishedAt)
+                      captureCount: request.captures.count, status: .ok, error: nil, startedAt: startedAt, finishedAt: finishedAt)
     let anchor = anchor(for: request.context)
     try await store.persistAskExchange(AskExchange(
       threadId: threadId, newThread: thread, question: request.question, anchorDocumentId: anchor.docId,
@@ -135,7 +136,7 @@ struct AskCoordinator: Sendable {
       let message = SecretRedactor.truncate(rawMessage)
       let finishedAt = environment.clock()
       let run = makeRun(id: runId, context: request.context, settings: settings, refs: refs,
-                        status: .failed, error: message, startedAt: startedAt, finishedAt: finishedAt)
+                        captureCount: request.captures.count, status: .failed, error: message, startedAt: startedAt, finishedAt: finishedAt)
       let anchor = anchor(for: request.context)
       try await store.persistAskExchange(AskExchange(
         threadId: threadId, newThread: newThread, question: request.question, anchorDocumentId: anchor.docId,
@@ -180,14 +181,14 @@ struct AskCoordinator: Sendable {
   }
 
   private func makeRun(
-    id: String, context: AskContext, settings: ServiceSettings, refs: [PageRef], status: RunStatus,
+    id: String, context: AskContext, settings: ServiceSettings, refs: [PageRef], captureCount: Int = 0, status: RunStatus,
     error: String?, startedAt: Date, finishedAt: Date
   ) -> AgentRunRecord {
     let duration = max(0, Int(finishedAt.timeIntervalSince(startedAt) * 1000))
     let anchor = anchor(for: context)
     return AgentRunRecord(id: id, kind: .ask, documentId: anchor.docId, pageNumber: anchor.page,
                           vendor: settings.vendor, model: settings.model, status: status, error: error,
-                          imageCount: refs.count, startedAt: startedAt, finishedAt: finishedAt, durationMs: duration)
+                          imageCount: refs.count + captureCount, startedAt: startedAt, finishedAt: finishedAt, durationMs: duration)
   }
 
   private func appendRunLog(_ run: AgentRunRecord) {

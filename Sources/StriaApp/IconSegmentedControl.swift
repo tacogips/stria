@@ -16,9 +16,7 @@ enum IconSegmentedControlSize {
   var symbolFont: Font? { self == .regular ? nil : .system(size: 11) }
 }
 
-/// A flat segmented control of icons. Each segment is its own button, so it
-/// gets its own tooltip (SwiftUI's segmented Picker cannot show one per
-/// segment), and the selected segment is a solid accent square.
+/// An icon segmented control with separate help and accessibility labels.
 struct IconSegmentedControl<Value: Hashable>: View {
   @Binding var selection: Value
   let segments: [IconSegment<Value>]
@@ -45,7 +43,9 @@ struct IconSegmentedControl<Value: Hashable>: View {
         }
       }
     }
-    .overlay(Rectangle().stroke(Flat.border, lineWidth: 1))
+    .background(Flat.canvas, in: RoundedRectangle(cornerRadius: 6))
+    .clipShape(RoundedRectangle(cornerRadius: 6))
+    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Flat.border.opacity(0.6)) }
     .fixedSize()
   }
 }

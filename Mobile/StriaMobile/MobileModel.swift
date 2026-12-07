@@ -40,7 +40,7 @@ final class MobileModel {
     sync.onCompleted = { [weak self] in
       await self?.library.refresh()
       self?.syncRevision += 1
-      await self?.agent?.reloadHistory()
+      await self?.agent?.refreshAfterSync()
     }
     settings.onSaved = { [weak self] in
       self?.sync.configurationChanged()
@@ -54,6 +54,7 @@ final class MobileModel {
     let generation = openGeneration
     agent?.cancelDictation()
     agent?.cancel()
+    await agent?.flushPendingState()
     await reader?.close()
     reader = nil
     agent = nil
@@ -68,6 +69,7 @@ final class MobileModel {
       let pane = AgentPaneViewModel(library: store, reader: next, processEnvironment: [:])
       pane.onLocalChange = { [weak sync] in sync?.scheduleSoon() }
       await pane.loadSelection()
+      await pane.restoreLastConversation()
       guard generation == openGeneration else { return }
       agent = pane
       showingReader = true
@@ -79,9 +81,12 @@ final class MobileModel {
 
   func closeReader() async {
     openGeneration += 1
+    let generation = openGeneration
     agent?.cancelDictation()
     agent?.cancel()
+    await agent?.flushPendingState()
     await reader?.close()
+    guard generation == openGeneration else { return }
     reader = nil
     agent = nil
     showingReader = false

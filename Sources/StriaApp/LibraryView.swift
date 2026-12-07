@@ -40,6 +40,7 @@ struct LibraryView: View {
         documentList
       }
     }
+    .background(Flat.canvas)
     .sheet(isPresented: Bindable(model.search).isPromptPresented) {
       SearchPrompt(search: model.search)
     }
@@ -191,9 +192,14 @@ struct LibraryView: View {
 
   private var emptyLibrary: some View {
     ContentUnavailableView {
-      Label("Your Library Is Empty", systemImage: "books.vertical")
+      Label("Your PDF Library", systemImage: "books.vertical")
+        .foregroundStyle(Flat.ink)
     } description: {
-      Text("Import a PDF to start reading. You can also drop PDF files here.")
+      Text("Import a PDF or drop one into this window.")
+    } actions: {
+      Button { importAction?() } label: { Label("Import PDF", systemImage: "plus") }
+        .buttonStyle(.borderedProminent)
+        .tint(Flat.ink)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -217,11 +223,12 @@ struct LibraryView: View {
       }
     }
     .listStyle(.inset)
+    .scrollContentBackground(.hidden)
   }
 
   private var documentCards: some View {
     ScrollView {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 220), spacing: 16)], spacing: 16) {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 232), spacing: 16, alignment: .topLeading)], spacing: 16) {
         ForEach(model.library.rows) { row in
           LibraryCardView(row: row, thumbnail: model.library.thumbnails[row.id], hovered: hoveredID == row.id, selected: selection == row.id)
             .onHover { hovering in hoveredID = hovering ? row.id : (hoveredID == row.id ? nil : hoveredID) }
@@ -234,7 +241,6 @@ struct LibraryView: View {
       }
       .padding(16)
     }
-    .background(Flat.panel)
     .focusable()
   }
 
@@ -286,8 +292,9 @@ private struct PageThumbnail: View {
       }
     }
     .frame(width: width, height: height)
-    .background(Color.white)
-    .overlay(Rectangle().stroke(Flat.border, lineWidth: 1))
+    .background(Color.white, in: RoundedRectangle(cornerRadius: 4))
+    .clipShape(RoundedRectangle(cornerRadius: 4))
+    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Flat.border.opacity(0.6)) }
   }
 }
 
@@ -307,9 +314,11 @@ private struct LibraryRowView: View {
           }
         }
         .lineLimit(1)
-        if row.importStatus == .ready { HStack(spacing: 6) { OCRBadge(row: row); SummaryBadge(row: row) } }
-        Text(statusText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-          .help(statusText)
+        if let statusText {
+          Text(statusText).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(statusText)
+        } else {
+          HStack(spacing: 6) { OCRBadge(row: row); SummaryBadge(row: row) }
+        }
       }
       if row.isBusy {
         ProgressView().controlSize(.small)
@@ -319,13 +328,11 @@ private struct LibraryRowView: View {
     .accessibilityElement(children: .combine)
   }
 
-  private var statusText: String {
+  private var statusText: String? {
     if row.importStatus == .rendering { return "Rendering \(row.rendered)/\(row.pageCount)" }
-    if row.unavailableReason == "not configured" { return "OCR not run: choose a vendor in Settings, then Run OCR (\(row.ocr.pending) pages)" }
+    if row.unavailableReason == "not configured" { return "Text indexing needs setup" }
     if let reason = row.unavailableReason { return "OCR unavailable: \(reason)" }
-    if row.ocr.failed > 0 { return "OCR \(row.ocr.done)/\(row.pageCount), \(row.ocr.failed) failed" }
-    if row.ocr.pending > 0 { return "OCR \(row.ocr.done)/\(row.pageCount)" }
-    return "Ready · OCR \(row.ocr.done)/\(row.pageCount)"
+    return nil
   }
 }
 
@@ -363,32 +370,28 @@ private struct LibraryCardView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      PageThumbnail(image: thumbnail, width: 164, height: 212)
+      PageThumbnail(image: thumbnail, width: 120, height: 158)
         .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(Flat.canvas, in: RoundedRectangle(cornerRadius: 8))
       Text(row.title).font(.headline).lineLimit(2)
       HStack {
         Text("\(row.pageCount) pages").font(.caption).foregroundStyle(.secondary)
         Spacer()
         if row.isBusy { ProgressView().controlSize(.mini) }
       }
-      if row.importStatus == .ready { HStack(spacing: 6) { OCRBadge(row: row); SummaryBadge(row: row) } }
-      Text(statusText).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+      if row.importStatus == .rendering {
+        Text("Rendering \(row.rendered)/\(row.pageCount)").font(.caption2).foregroundStyle(.secondary)
+      } else {
+        HStack(spacing: 6) { OCRBadge(row: row); SummaryBadge(row: row) }
+      }
     }
     .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(hovered ? Flat.hover : Flat.assistantBubble)
-    .overlay(Rectangle().stroke(selected ? Color.accentColor : Flat.border, lineWidth: selected ? 2 : 1))
-    .contentShape(Rectangle())
+    .background(hovered ? Flat.hover : Flat.assistantBubble, in: RoundedRectangle(cornerRadius: 12))
+    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Flat.ink : Flat.border.opacity(0.55), lineWidth: selected ? 2 : 1) }
+    .contentShape(RoundedRectangle(cornerRadius: 12))
     .accessibilityElement(children: .combine)
-  }
-
-  private var statusText: String {
-    if row.importStatus == .rendering { return "Rendering \(row.rendered)/\(row.pageCount)" }
-    if row.unavailableReason == "not configured" { return "OCR not run (\(row.ocr.pending) pages)" }
-    if let reason = row.unavailableReason { return "OCR unavailable: \(reason)" }
-    if row.ocr.failed > 0 { return "OCR \(row.ocr.done)/\(row.pageCount), \(row.ocr.failed) failed" }
-    if row.ocr.pending > 0 { return "OCR \(row.ocr.done)/\(row.pageCount)" }
-    return "OCR \(row.ocr.done)/\(row.pageCount)"
   }
 }
 
@@ -402,15 +405,15 @@ struct OCRBadge: View {
       .foregroundStyle(color)
       .padding(.horizontal, 6)
       .padding(.vertical, 2)
-      .overlay(Rectangle().stroke(color, lineWidth: 1))
+      .background(color.opacity(0.11), in: Capsule())
       .help(help)
   }
 
   private var text: String {
     switch row.ocrState {
-    case .complete: "OCR done"
+    case .complete: "Searchable"
     case .partial: "OCR \(row.ocr.done)/\(row.pageCount)"
-    case .notStarted: "Not OCRed"
+    case .notStarted: "Text not indexed"
     case .hasFailures: "OCR \(row.ocr.failed) failed"
     }
   }
@@ -450,7 +453,7 @@ struct SummaryBadge: View {
         .foregroundStyle(Color.accentColor)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1))
+        .background(Flat.ink.opacity(0.10), in: Capsule())
         .help("Page summaries are being written")
     } else if let counts = row.summaries, counts.done + counts.failed + counts.stale > 0 {
       Label("Summary \(counts.done)/\(counts.total)", systemImage: "doc.plaintext")
@@ -458,7 +461,7 @@ struct SummaryBadge: View {
         .foregroundStyle(counts.failed > 0 ? Color.orange : Color.secondary)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .overlay(Rectangle().stroke(counts.failed > 0 ? Color.orange : Flat.border, lineWidth: 1))
+        .background(Flat.canvas, in: Capsule())
         .help("\(counts.done) summarized, \(counts.failed) failed, \(counts.stale) out of date, \(counts.notOCRed) not OCRed")
     }
   }

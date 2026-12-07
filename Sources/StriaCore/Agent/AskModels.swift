@@ -27,15 +27,19 @@ public struct AskRequest: Sendable {
   /// The vendor and model for this question; nil falls back to the last
   /// chat selection, then to `agent.vendor` / `agent.model` in config.
   public var selection: AgentSelection?
+  /// Optional captured viewport images attached alongside the selected page context.
+  public var captures: [CapturedImageContext]
 
   public init(question: String, context: AskContext, retrievalQuery: String? = nil, limit: Int? = nil,
-              threadId: String? = nil, selection: AgentSelection? = nil, onChunk: AnswerChunkHandler? = nil) {
+              threadId: String? = nil, selection: AgentSelection? = nil, captures: [CapturedImageContext] = [],
+              onChunk: AnswerChunkHandler? = nil) {
     self.question = question
     self.context = context
     self.retrievalQuery = retrievalQuery
     self.limit = limit
     self.threadId = threadId
     self.selection = selection
+    self.captures = captures
     self.onChunk = onChunk
   }
 }

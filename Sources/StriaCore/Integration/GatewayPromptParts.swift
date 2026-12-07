@@ -33,6 +33,10 @@ enum GatewayPromptParts {
       parts.append(.text(pageBlock(page)))
       parts.append(.image(page.pngPath))
     }
+    for capture in request.captures {
+      parts.append(.text(captureBlock(capture)))
+      parts.append(.image(capture.imagePath))
+    }
     parts.append(.text(request.question))
     return parts
   }
@@ -43,5 +47,11 @@ enum GatewayPromptParts {
     let title = page.title.replacingOccurrences(of: "\"", with: "'")
     let text = page.ocrText ?? "OCR text not available"
     return "<page docId=\"\(page.docId)\" page=\"\(page.page)\" title=\"\(title)\">\n\(text)\n</page>"
+  }
+
+  static func captureBlock(_ capture: CapturedImageContext) -> String {
+    let title = capture.title.replacingOccurrences(of: "\"", with: "'")
+    return "<captured_view docId=\"\(capture.docId)\" page=\"\(capture.page)\" title=\"\(title)\">\n"
+      + "Captured view from page \(capture.page) currently displayed for comparison.\n</captured_view>"
   }
 }

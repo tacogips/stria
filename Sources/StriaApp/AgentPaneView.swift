@@ -10,6 +10,7 @@ struct AgentPaneView: View {
   let reader: ReaderViewModel
   let library: LibraryViewModel
   var configRevision = 0
+  var onClose: (() -> Void)?
   /// Searches every PDF (a page tag in the Summary tab).
   var onSearch: (String) -> Void = { _ in }
   @State private var tab: Tab = .chat
@@ -27,7 +28,7 @@ struct AgentPaneView: View {
           IconSegment(value: Tab.history, symbol: "clock.arrow.circlepath", help: "History: earlier questions and answers"),
           IconSegment(value: Tab.summary, symbol: "doc.plaintext", help: "Summary: this page's tags and summary")
         ], size: .compact)
-        Divider().frame(height: IconSegmentedControlSize.compact.segmentHeight)
+        Spacer()
         Button { agent.newChat(); agent.requestInputFocus() } label: {
           Image(systemName: "square.and.pencil")
             .font(IconSegmentedControlSize.compact.symbolFont)
@@ -50,10 +51,17 @@ struct AgentPaneView: View {
         .disabled(agent.inFlight)
         .help("Resume the previous chat about this PDF; repeat for older ones (r or Cmd-Shift-R)")
         .accessibilityLabel("Resume Previous Chat")
+        if let onClose {
+          Button(action: onClose) { Image(systemName: "xmark") }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .help("Hide the agent pane")
+            .accessibilityLabel("Hide Agent")
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 10)
-      .padding(.vertical, 4)
+      .padding(.vertical, 8)
       Divider()
       tabContent
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -87,7 +95,6 @@ struct AgentPaneView: View {
           chatTitleBar
           Divider()
         }
-        scopePicker
         if let notice = agent.notice {
           Label(notice, systemImage: "exclamationmark.circle")
             .font(.callout)
@@ -96,8 +103,11 @@ struct AgentPaneView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        transcript
-          .frame(height: agent.isNewChat ? 32 : nil)
+        if agent.isNewChat {
+          Spacer(minLength: 0)
+        } else {
+          transcript
+        }
         composer
       case .history:
         history
@@ -217,10 +227,8 @@ struct AgentPaneView: View {
         .foregroundStyle(.secondary)
         .help(agent.scopeDescription)
         .accessibilityLabel(agent.scopeDescription)
-      Spacer()
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 4)
+    .fixedSize()
   }
 
   private var transcript: some View {
@@ -243,6 +251,12 @@ struct AgentPaneView: View {
         .padding(.vertical, 8)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .onAppear {
+        if let id = agent.transcript.last?.id { proxy.scrollTo(id, anchor: .bottom) }
+      }
+      .onChange(of: agent.threadId) { _, _ in
+        if let id = agent.transcript.last?.id { proxy.scrollTo(id, anchor: .bottom) }
+      }
       .onChange(of: agent.transcript.count) { _, _ in
         if let id = agent.transcript.last?.id { proxy.scrollTo(id, anchor: .bottom) }
       }
@@ -265,13 +279,11 @@ struct AgentPaneView: View {
             .font(.body)
             .scrollContentBackground(.hidden)
             .focused($inputFocused)
-            .frame(minHeight: 180,
-                   idealHeight: agent.isNewChat ? 280 : 240,
-                   maxHeight: agent.isNewChat ? .infinity : 360)
+            .frame(minHeight: 78, idealHeight: 112, maxHeight: 160)
             .accessibilityLabel("Question")
           if agent.input.isEmpty {
-            Text("Question")
-              .foregroundStyle(.tertiary)
+            Text(questionPlaceholder)
+              .foregroundStyle(.secondary)
               .padding(.top, 1)
               .padding(.leading, 5)
               .allowsHitTesting(false)
@@ -279,9 +291,22 @@ struct AgentPaneView: View {
         }
         .padding(.horizontal, 8)
         .padding(.top, 8)
+        if let capture = reader.activeCapture {
+          HStack {
+            Toggle(isOn: $agent.includeActiveCapture) {
+              Label("Include capture (p. \(capture.page))", systemImage: "camera.viewfinder")
+                .font(.caption)
+            }
+            .toggleStyle(.checkbox)
+            Spacer()
+          }
+          .padding(.horizontal, 10)
+          .padding(.top, 4)
+        }
         HStack(spacing: 8) {
           modelSelector
             .id(configRevision)
+          scopePicker
           VoiceInputButton(agent: agent)
           if agent.inFlight {
             Button { agent.cancel() } label: {
@@ -313,6 +338,14 @@ struct AgentPaneView: View {
     }
   }
 
+  private var questionPlaceholder: String {
+    switch agent.scope {
+    case .page: "Ask about this page"
+    case .nearby: "Ask about these pages"
+    case .document: "Ask about this PDF"
+    }
+  }
+
   private var sendDisabled: Bool {
     agent.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agent.canSend
   }
@@ -339,6 +372,7 @@ struct AgentPaneView: View {
             ThreadRow(thread: thread, isSummarizing: agent.summarizingThreadIDs.contains(thread.threadId))
           }
           .buttonStyle(.plain)
+          .disabled(agent.inFlight)
           .contextMenu {
             Button(thread.summary == nil ? "Summarize" : "Summarize Again") {
               Task { await agent.summarize(threadId: thread.threadId) }

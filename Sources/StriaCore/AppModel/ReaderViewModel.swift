@@ -53,6 +53,24 @@ public struct PageNavigation: Equatable, Sendable {
   public let page: Int
 }
 
+/// A snapshot of the currently visible PDF viewport, pinned for side-by-side
+/// comparison and optional AI chat context.
+public struct PageCapture: Identifiable, Equatable, Sendable {
+  public let id: UUID
+  public let documentId: String
+  public let page: Int
+  public let imageURL: URL
+  public let createdAt: Date
+
+  public init(id: UUID = UUID(), documentId: String, page: Int, imageURL: URL, createdAt: Date = Date()) {
+    self.id = id
+    self.documentId = documentId
+    self.page = page
+    self.imageURL = imageURL
+    self.createdAt = createdAt
+  }
+}
+
 @MainActor
 @Observable
 public final class ReaderViewModel {
@@ -64,6 +82,10 @@ public final class ReaderViewModel {
   public var requestedPage: Int? { navigation?.page }
   public private(set) var zoom: ZoomRequest?
   public private(set) var scroll: ScrollRequest?
+  public private(set) var captureRequest: UUID?
+  public private(set) var captures: [PageCapture] = []
+  public var activeCaptureID: UUID?
+  public var activeCapture: PageCapture? { captures.first { $0.id == activeCaptureID } }
   public private(set) var outline: [OutlineNode] = []
   public private(set) var outlineRows: [OutlineRow] = []
   public private(set) var currentOutlineNodeID: String?
@@ -98,7 +120,10 @@ public final class ReaderViewModel {
       outline = OutlineExtractor.extract(from: pdf)
     }
     outlineRows = OutlineRow.make(outline)
-    navigation = PageNavigation(id: UUID(), page: min(max(record.lastReadPage ?? 1, 1), max(pageCount, 1)))
+    let initialPage = min(max(record.lastReadPage ?? 1, 1), max(pageCount, 1))
+    currentPage = initialPage
+    pageFieldText = String(initialPage)
+    navigation = PageNavigation(id: UUID(), page: initialPage)
     updateOutlineSelection()
   }
 
@@ -140,6 +165,43 @@ public final class ReaderViewModel {
 
   public func requestScroll(_ kind: ScrollRequest.Kind) {
     scroll = ScrollRequest(id: UUID(), kind: kind)
+  }
+
+  public func requestCapture() {
+    captureRequest = UUID()
+  }
+
+  @discardableResult
+  public func addCapture(page: Int, pngData: Data) throws -> PageCapture {
+    let id = UUID()
+    let directory = library.paths.cache.appendingPathComponent("captures/\(documentId)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let fileURL = directory.appendingPathComponent("\(id.uuidString).png")
+    try pngData.write(to: fileURL, options: .atomic)
+    let clampedPage = pageCount > 0 ? min(max(page, 1), pageCount) : max(page, 1)
+    let capture = PageCapture(id: id, documentId: documentId, page: clampedPage, imageURL: fileURL)
+    captures.append(capture)
+    return capture
+  }
+
+  public func selectCapture(_ id: UUID?) {
+    guard let id else { activeCaptureID = nil; return }
+    if captures.contains(where: { $0.id == id }) { activeCaptureID = id }
+  }
+
+  public func toggleCapture(_ id: UUID) {
+    if activeCaptureID == id {
+      activeCaptureID = nil
+    } else {
+      selectCapture(id)
+    }
+  }
+
+  public func removeCapture(_ id: UUID) {
+    guard let index = captures.firstIndex(where: { $0.id == id }) else { return }
+    let removed = captures.remove(at: index)
+    if activeCaptureID == id { activeCaptureID = nil }
+    try? FileManager.default.removeItem(at: removed.imageURL)
   }
 
   public func commitPageField() {

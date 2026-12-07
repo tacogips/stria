@@ -86,4 +86,20 @@ struct PromptPartsTests {
       #expect(GatewayPromptParts.rendered(agentParts, for: vendor) == agentParts)
     }
   }
+
+  @Test func agentPromptIncludesCapturedViewsAfterPages() {
+    let page = ContextPage(docId: "d1", title: "Book", page: 5, ocrText: "page five", pngPath: URL(fileURLWithPath: "/tmp/5.png"))
+    let capture = CapturedImageContext(docId: "d1", title: "Book", page: 2, imagePath: URL(fileURLWithPath: "/tmp/cap2.png"))
+    let request = AgentRequest(
+      question: "Compare these", systemPrompt: "system", contextPages: [page], captures: [capture], history: [],
+      settings: .init(vendor: "anthropic", model: "m", apiKeyEnvironment: "KEY")
+    )
+    #expect(GatewayPromptParts.agentParts(request) == [
+      .text("<page docId=\"d1\" page=\"5\" title=\"Book\">\npage five\n</page>"),
+      .image(page.pngPath),
+      .text("<captured_view docId=\"d1\" page=\"2\" title=\"Book\">\nCaptured view from page 2 currently displayed for comparison.\n</captured_view>"),
+      .image(capture.imagePath),
+      .text("Compare these")
+    ])
+  }
 }

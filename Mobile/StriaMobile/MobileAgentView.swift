@@ -32,6 +32,12 @@ struct MobileAgentView: View {
       MobileSearchResults(model: model)
     }
     .task { await agent.reloadHistory() }
+    .task(id: tab) { if tab == .history { await agent.reloadHistory() } }
+    .onChange(of: agent.requestedTab) { _, requested in
+      guard let requested else { return }
+      tab = requested
+      agent.requestedTab = nil
+    }
     .onChange(of: agent.focusInputRequest) { _, _ in tab = .chat; inputFocused = true }
     .onChange(of: agent.historyMode) { _, _ in Task { await agent.reloadHistory() } }
     .onChange(of: scenePhase) { _, phase in if phase == .active { agent.refreshCredentialStatus() } }
@@ -55,6 +61,11 @@ struct MobileAgentView: View {
         agent.newChat(); tab = .chat; inputFocused = true
       }
       .disabled(agent.inFlight)
+      if compact && inputFocused {
+        MobileToolbarIcon(symbol: "keyboard.chevron.compact.down", label: "Dismiss keyboard") {
+          inputFocused = false
+        }
+      }
       if let onClose {
         MobileToolbarIcon(symbol: "xmark", label: "Hide agent", action: onClose)
       }
@@ -100,14 +111,19 @@ struct MobileAgentView: View {
           }.padding(.horizontal, 12).padding(.vertical, 8)
         }
         .scrollDismissesKeyboard(.interactively)
+        .onAppear {
+          if !agent.transcript.isEmpty { proxy.scrollTo("end", anchor: .bottom) }
+        }
+        .onChange(of: agent.threadId) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
         .onChange(of: agent.transcript.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
         .onChange(of: agent.streamingAnswer) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+        .onChange(of: inputFocused) { _, focused in if focused { proxy.scrollTo("end", anchor: .bottom) } }
       }
       .frame(maxHeight: agent.isNewChat ? 0 : .infinity)
       if compact {
-        ScrollView { composer }
-          .frame(maxHeight: agent.isNewChat ? .infinity : 300)
+        composer
       } else {
+        if agent.isNewChat { Spacer(minLength: 0) }
         composer
       }
     }
@@ -128,7 +144,7 @@ struct MobileAgentView: View {
           HStack(spacing: 6) {
             ForEach(pages, id: \.self) { page in
               Button("p. \(page)") { reader.goToPage(page) }
-                .font(.caption.weight(.medium)).foregroundStyle(Flat.ink)
+                .font(.caption.weight(.medium)).foregroundStyle(Flat.accent)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Flat.ink.opacity(0.1), in: Capsule())
                 .buttonStyle(.plain)
@@ -150,26 +166,34 @@ struct MobileAgentView: View {
         TextEditor(text: $agent.input)
           .focused($inputFocused)
           .scrollContentBackground(.hidden)
-          .frame(minHeight: compact ? 110 : 180,
-                 idealHeight: compact ? (agent.isNewChat ? 250 : 150) : (agent.isNewChat ? 300 : 240),
-                 maxHeight: compact ? (agent.isNewChat ? .infinity : 220) : (agent.isNewChat ? .infinity : 360))
+          .frame(minHeight: compact ? (agent.isNewChat ? 60 : 44) : 180,
+                 idealHeight: compact ? (agent.isNewChat ? 160 : 72) : 200,
+                 maxHeight: compact ? (agent.isNewChat ? .infinity : 120) : 250)
           .accessibilityLabel("Question")
         if agent.input.isEmpty {
-          Text(placeholder).foregroundStyle(.tertiary)
+          Text(placeholder).foregroundStyle(.secondary)
             .padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
         }
       }
-      HStack(spacing: 8) {
+      if let capture = reader.activeCapture {
+        captureContextChip(capture)
+      }
+      if compact {
+        HStack(spacing: 8) {
+          modelChip
+          scopePicker
+          Spacer(minLength: 0)
+          VoiceInputButton(agent: agent)
+          sendButton
+        }
+      } else {
         modelChip
-        MobileIconSegments(selection: $agent.scope, segments: [
-          MobileIconSegment(value: AgentScope.page, symbol: "doc", label: "This page"),
-          MobileIconSegment(value: AgentScope.nearby, symbol: "doc.on.doc", label: "Nearby pages"),
-          MobileIconSegment(value: AgentScope.document, symbol: "book", label: "Whole PDF")
-        ], style: .subtle)
-        .accessibilityHint(agent.scopeDescription)
-        Spacer(minLength: 0)
-        VoiceInputButton(agent: agent)
-        sendButton
+        HStack(spacing: 8) {
+          scopePicker
+          Spacer(minLength: 0)
+          VoiceInputButton(agent: agent)
+          sendButton
+        }
       }
     }
     .padding(12)
@@ -177,6 +201,35 @@ struct MobileAgentView: View {
     .overlay(RoundedRectangle(cornerRadius: Flat.cardRadius)
       .stroke(inputFocused ? Flat.ink.opacity(0.5) : Color.clear, lineWidth: 1.5))
     .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 12)
+  }
+
+  private func captureContextChip(_ capture: PageCapture) -> some View {
+    let active = agent.includeActiveCapture
+    return Button {
+      agent.includeActiveCapture.toggle()
+    } label: {
+      HStack(spacing: 5) {
+        Image(systemName: active ? "checkmark.circle.fill" : "camera.viewfinder")
+        Text(active ? "Capture p.\(capture.page) included" : "Include capture p.\(capture.page)")
+          .monospacedDigit()
+      }
+      .font(.caption.weight(.medium))
+      .foregroundStyle(active ? Color.white : Color.primary)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 5)
+      .background(active ? Flat.ink : Color.primary.opacity(0.07), in: Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(active ? "Remove capture from page \(capture.page) from context" : "Include capture from page \(capture.page) in context")
+  }
+
+  private var scopePicker: some View {
+    MobileIconSegments(selection: $agent.scope, segments: [
+      MobileIconSegment(value: AgentScope.page, symbol: "doc", label: "This page"),
+      MobileIconSegment(value: AgentScope.nearby, symbol: "doc.on.doc", label: "Nearby pages"),
+      MobileIconSegment(value: AgentScope.document, symbol: "book", label: "Whole PDF")
+    ], style: .subtle)
+    .accessibilityHint(agent.scopeDescription)
   }
 
   private var placeholder: String {
@@ -258,6 +311,7 @@ struct MobileAgentView: View {
             Text(RelativeAge.string(from: thread.updatedAt)).font(.caption2).foregroundStyle(.secondary)
           }
         }
+        .disabled(agent.inFlight)
       }.listStyle(.plain)
       .overlay {
         if agent.threads.isEmpty { ContentUnavailableView("No Conversations", systemImage: "bubble.left") }

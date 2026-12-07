@@ -3,8 +3,8 @@ import SwiftUI
 import StriaCore
 
 private enum AgentPaneWidth {
-  static let min = 520.0
-  static let ideal = 640.0
+  static let min = 330.0
+  static let ideal = 420.0
   static let max = 1100.0
 
   static func clamped(_ width: Double) -> Double {
@@ -28,7 +28,7 @@ struct ReaderView: View {
   @State private var shortcuts = ReaderShortcutMonitor()
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.default
   /// The side panes' last widths, restored the next time a reader opens.
-  @AppStorage("readerLeftPaneWidth") private var leftPaneWidth = 240.0
+  @AppStorage("readerLeftPaneWidth") private var leftPaneWidth = 205.0
   @AppStorage("readerAgentPaneWidth") private var agentPaneWidth = AgentPaneWidth.ideal
 
   var body: some View {
@@ -46,6 +46,8 @@ struct ReaderView: View {
 
   private var sidebarVisible: Bool { availableWidth >= 760 && columnVisibility != .detailOnly }
   private var agentVisible: Bool { availableWidth >= 1000 && showAgent }
+  private var maximumAgentWidth: Double { min(AgentPaneWidth.max, max(AgentPaneWidth.min, availableWidth * 0.38)) }
+  private var maximumSidebarWidth: Double { agentVisible ? min(260, availableWidth * 0.19) : 400 }
 
   private var sidebarControl: Binding<NavigationSplitViewVisibility> {
     Binding(get: { availableWidth < 760 ? (compactSidebar ? .all : .detailOnly) : columnVisibility },
@@ -82,31 +84,26 @@ struct ReaderView: View {
     HSplitView {
       if sidebarVisible {
         LeftPaneView(reader: reader)
-          .frame(minWidth: 180, idealWidth: leftPaneWidth, maxWidth: 400)
-          .background(Flat.panel)
-
+          .frame(minWidth: 180, idealWidth: min(leftPaneWidth, maximumSidebarWidth), maxWidth: maximumSidebarWidth)
+          .background(Flat.canvas)
       }
       VStack(spacing: 0) {
         PDFKitView(reader: reader)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         if availableWidth < 1000 && compactAgent {
           Divider()
-          VStack(spacing: 0) {
-            HStack {
-              Text("Agent").font(.headline)
-              Text("Page \(reader.currentPage) of \(reader.pageCount)")
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-              Spacer()
-              Button("Done") { compactAgent = false }
-            }.padding(8)
-            ScrollView { agentPane().frame(height: 420) }
+          ScrollView {
+            agentPane(onClose: { compactAgent = false })
+              .frame(minHeight: 280, idealHeight: max(280, height / 2))
           }
           .frame(height: height / 2)
+          .background(Flat.panel)
         }
       }
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        .background(Flat.panel)
+        .frame(minWidth: agentVisible ? 360 : 0, maxWidth: .infinity, maxHeight: .infinity)
+        .background(Flat.canvas)
         .background(SplitWidthKeeper(leftVisible: sidebarVisible, agentVisible: agentVisible,
+                                     maximumSidebarWidth: maximumSidebarWidth, maximumAgentWidth: maximumAgentWidth,
                                      leftWidth: $leftPaneWidth, agentWidth: $agentPaneWidth))
         .overlay {
           if model.search.isShowingResults {
@@ -115,10 +112,9 @@ struct ReaderView: View {
         }
       if agentVisible {
         agentPane()
-          .frame(minWidth: AgentPaneWidth.min, idealWidth: AgentPaneWidth.clamped(agentPaneWidth),
-                 maxWidth: AgentPaneWidth.max)
+          .frame(minWidth: AgentPaneWidth.min,
+                 idealWidth: min(AgentPaneWidth.clamped(agentPaneWidth), maximumAgentWidth), maxWidth: maximumAgentWidth)
           .background(Flat.panel)
-
       }
     }
     .navigationTitle(reader.title)
@@ -196,8 +192,8 @@ struct ReaderView: View {
     .onDisappear { shortcuts.remove(); agent.cancelDictation() }
   }
 
-  private func agentPane() -> AgentPaneView {
-    AgentPaneView(agent: agent, reader: reader, library: model.library, configRevision: model.configRevision) { text in
+  private func agentPane(onClose: (() -> Void)? = nil) -> AgentPaneView {
+    AgentPaneView(agent: agent, reader: reader, library: model.library, configRevision: model.configRevision, onClose: onClose) { text in
       compactAgent = false
       Task { await model.search.search(for: text) }
     }
@@ -324,6 +320,8 @@ struct ReaderView: View {
 private struct SplitWidthKeeper: NSViewRepresentable {
   let leftVisible: Bool
   let agentVisible: Bool
+  let maximumSidebarWidth: Double
+  let maximumAgentWidth: Double
   @Binding var leftWidth: Double
   @Binding var agentWidth: Double
 
@@ -341,8 +339,8 @@ private struct SplitWidthKeeper: NSViewRepresentable {
     coordinator.agentVisible = agentVisible
     coordinator.saveLeft = { leftWidth = $0 }
     coordinator.saveAgent = { agentWidth = $0 }
-    coordinator.savedLeft = leftWidth
-    coordinator.savedAgent = AgentPaneWidth.clamped(agentWidth)
+    coordinator.savedLeft = min(max(180, leftWidth), maximumSidebarWidth)
+    coordinator.savedAgent = min(AgentPaneWidth.clamped(agentWidth), maximumAgentWidth)
     coordinator.applySavedWidths()
   }
 

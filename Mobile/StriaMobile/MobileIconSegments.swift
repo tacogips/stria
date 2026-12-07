@@ -43,8 +43,8 @@ struct MobileIconSegments<Value: Equatable>: View {
   }
 
   private func iconColor(_ selected: Bool) -> Color {
-    if prominent { return selected ? .white : .white.opacity(0.8) }
-    return selected ? Flat.ink : .secondary
+    if prominent { return selected ? Color(red: 0.12, green: 0.16, blue: 0.22) : .white.opacity(0.9) }
+    return selected ? Flat.accent : .secondary
   }
 
   @ViewBuilder private var selectionShape: some View {

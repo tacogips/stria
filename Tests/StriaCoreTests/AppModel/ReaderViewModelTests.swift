@@ -61,11 +61,19 @@ import Testing
     try await library.setLastReadPage(documentId: imported.document.id, page: 3)
     let reader = ReaderViewModel(library: library, documentId: imported.document.id, debounce: .seconds(5))
     try await reader.open()
+    #expect(reader.currentPage == 3)
+    #expect(reader.pageFieldText == "3")
     #expect(reader.requestedPage == 3)
     reader.pageDidChange(to: 4)
-    await reader.flushReadingPosition()
-    #expect(try await library.document(id: imported.document.id).lastReadPage == 4)
     await reader.close()
+    #expect(try await library.document(id: imported.document.id).lastReadPage == 4)
+
+    let reopened = ReaderViewModel(library: library, documentId: imported.document.id, debounce: .seconds(5))
+    try await reopened.open()
+    #expect(reopened.currentPage == 4)
+    #expect(reopened.pageFieldText == "4")
+    #expect(reopened.requestedPage == 4)
+    await reopened.close()
   }
 }
 

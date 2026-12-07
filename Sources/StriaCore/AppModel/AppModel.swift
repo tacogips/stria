@@ -33,6 +33,7 @@ public final class AppModel {
     sync.onCompleted = { [weak self] in
       await self?.library.refresh()
       self?.library.summaryRevision += 1
+      await self?.agent?.refreshAfterSync()
     }
     sync.setActive(true)
     settings.onSaved = { [weak self] in
@@ -47,6 +48,9 @@ public final class AppModel {
   /// Opens a document, optionally at a page (a library search hit).
   public func open(documentId: String, page: Int? = nil) async {
     agent?.cancelDictation()
+    agent?.cancel()
+    await agent?.flushPendingState()
+    await reader?.close()
     // Route first: the reader screen shows its opening indicator while the
     // PDF loads; on failure the library comes back with the error.
     route = .reader(docId: documentId)
@@ -60,6 +64,7 @@ public final class AppModel {
       let agent = AgentPaneViewModel(library: striaLibrary, reader: reader)
       agent.onLocalChange = { [weak sync] in sync?.scheduleSoon() }
       await agent.loadSelection()
+      await agent.restoreLastConversation()
       self.agent = agent
     } catch {
       route = .library
@@ -69,6 +74,8 @@ public final class AppModel {
 
   public func showLibrary() async {
     agent?.cancelDictation()
+    agent?.cancel()
+    await agent?.flushPendingState()
     await reader?.close()
     reader = nil
     agent = nil

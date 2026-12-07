@@ -7,12 +7,19 @@ struct SettingsView: View {
   @Bindable var settings: SettingsViewModel
   let sync: SyncController
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.default
+  @State private var section: SettingsSection = .text
+
+  private enum SettingsSection: Hashable { case general, text, agent }
 
   /// A scrolling form with the Save / Revert bar pinned below it, so the
   /// buttons stay reachable at any window height; the window is resizable.
   var body: some View {
     VStack(spacing: 0) {
-      form
+      TabView(selection: $section) {
+        generalForm.tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsSection.general)
+        textForm.tabItem { Label("PDF Text", systemImage: "doc.text") }.tag(SettingsSection.text)
+        agentForm.tabItem { Label("Agent", systemImage: "bubble.left.and.bubble.right") }.tag(SettingsSection.agent)
+      }
       Divider()
       footer
     }
@@ -37,7 +44,7 @@ struct SettingsView: View {
     .background(Flat.panel)
   }
 
-  private var form: some View {
+  private var generalForm: some View {
     Form {
       SyncSettingsSection(settings: settings, sync: sync)
       Section("Appearance") {
@@ -47,6 +54,12 @@ struct SettingsView: View {
         .pickerStyle(.segmented)
         Text("Light is the default. Shift+D in the reader toggles light and dark.").font(.caption).foregroundStyle(.secondary)
       }
+    }
+    .formStyle(.grouped)
+  }
+
+  private var textForm: some View {
+    Form {
       Section("OCR") {
         Picker("Vendor", selection: $settings.ocrVendor) {
           ForEach(settings.ocrVendorOptions, id: \.self) { vendor in
@@ -97,6 +110,13 @@ struct SettingsView: View {
           """)
       }
       PageSummarySettingsSection(settings: settings)
+    }
+    .formStyle(.grouped)
+  }
+
+  private var agentForm: some View {
+    Form {
+      APIKeySettingsSection(settings: settings)
       VoiceInputSettingsSection(settings: settings)
       Section {
         ForEach(SettingsViewModel.credentialVendors, id: \.self) { vendor in
@@ -125,7 +145,6 @@ struct SettingsView: View {
           CLI vendors (Claude Code, Codex, Cursor) use their own login.
           """)
       }
-      APIKeySettingsSection(settings: settings)
       Section {
         TextEditor(text: $settings.agentSystemPrompt)
           .font(.system(.body, design: .monospaced))

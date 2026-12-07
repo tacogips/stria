@@ -136,7 +136,8 @@ import Testing
       }
       #expect(settings.modelOptions(for: "claude-code", current: "") == ModelCatalog.models(for: "claude-code").sorted())
       #expect(settings.modelOptions(for: "claude-code", current: "my-custom") .contains("my-custom"))
-      #expect(ModelCatalog.models(for: "cursor").isEmpty)
+      #expect(ModelCatalog.models(for: "cursor").contains("composer-2.5"))
+      #expect(ModelCatalog.models(for: "cursor-api").contains("composer-2.5"))
 
       settings.ocrVendor = "claude-code"
       settings.applySuggestions(ocr: true)
@@ -144,9 +145,13 @@ import Testing
       settings.ocrVendor = "gemini"
       settings.applySuggestions(ocr: true)
       #expect(settings.ocrModel == "gemini-3.5-flash-lite")
-      #expect(ModelCatalog.models(for: "openai") == ["gpt-6-luna", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"])
-      #expect(ModelCatalog.models(for: "codex").contains("gpt-6.1-sol"))
-      #expect(ModelCatalog.models(for: "openrouter").contains("anthropic/claude-opus-5-5"))
+      #expect(settings.modelOptions(for: "gemini", current: "").contains("gemini-4-hydrogen"))
+      #expect(ModelCatalog.defaultModel(for: "openai") == "gpt-6-luna")
+      #expect(ModelCatalog.models(for: "openai").contains("gpt-6.2-astra"))
+      #expect(ModelCatalog.models(for: "codex").contains("gpt-6.2-sol"))
+      #expect(ModelCatalog.defaultModel(for: "openrouter") == "anthropic/claude-opus-5.5")
+      #expect(ModelCatalog.models(for: "openrouter").contains("anthropic/claude-fable-5.2"))
+      #expect(settings.modelOptions(for: "anthropic", current: "claude-fable-5-1").contains("claude-fable-5-1"))
       #expect(!ModelCatalog.updatedAt.isEmpty)
 
       settings.ocrVendor = "anthropic"

@@ -2,6 +2,28 @@ import PDFKit
 import SwiftUI
 import StriaCore
 
+enum PageNavigationPosition: String, CaseIterable, Sendable {
+  case bottomLeft
+  case bottomRight
+
+  static let storageKey = "mobilePageNavigationPosition"
+  static let `default` = PageNavigationPosition.bottomRight
+
+  var title: String {
+    switch self {
+    case .bottomLeft: "Bottom Left"
+    case .bottomRight: "Bottom Right"
+    }
+  }
+
+  var alignment: Alignment {
+    switch self {
+    case .bottomLeft: .bottomLeading
+    case .bottomRight: .bottomTrailing
+    }
+  }
+}
+
 /// PDFKit owns scrolling; the core reader owns navigation and reading position.
 struct MobilePDFView: UIViewRepresentable {
   let reader: ReaderViewModel
@@ -13,30 +35,42 @@ struct MobilePDFView: UIViewRepresentable {
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical
-    view.backgroundColor = .secondarySystemBackground
+    view.backgroundColor = UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.10, green: 0.11, blue: 0.13, alpha: 1)
+        : UIColor(red: 0.91, green: 0.90, blue: 0.88, alpha: 1)
+    }
     context.coordinator.observe(view)
     return view
   }
 
   func updateUIView(_ view: PDFView, context: Context) {
     if view.document !== reader.pdfDocument {
-      view.document = reader.pdfDocument
-      view.autoScales = true
+      context.coordinator.setDocument(reader.pdfDocument, on: view)
     }
-    if let navigation = reader.navigation, context.coordinator.navigationID != navigation.id,
-       let page = view.document?.page(at: navigation.page - 1) {
-      context.coordinator.navigationID = navigation.id
-      view.go(to: page)
-    }
+    context.coordinator.applyPendingNavigation()
+    context.coordinator.applyPendingCapture(on: view)
   }
 
-  static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) { coordinator.stop() }
+  static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+    coordinator.stop()
+    view.document = nil
+  }
 
+  /// Applies navigation requests once per request id. Requests are held until
+  /// the `PDFView` is in a window with a non-zero layout, because `go(to:)` on
+  /// an unlaid-out `PDFView` with `autoScales` is reset by the first layout
+  /// pass and would otherwise lose the restored reading position.
   @MainActor
   final class Coordinator: NSObject {
     let reader: ReaderViewModel
     var navigationID: UUID?
+    private var captureRequestID: UUID?
     private weak var view: PDFView?
+    private var isLoadingDocument = false
+    private var isApplyingNavigation = false
+    private var retryScheduled = false
+    private var retryCount = 0
 
     init(reader: ReaderViewModel) { self.reader = reader }
 
@@ -45,12 +79,72 @@ struct MobilePDFView: UIViewRepresentable {
       NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: view)
     }
 
-    @objc private func pageChanged() {
-      guard let view, let page = view.currentPage, let document = view.document else { return }
-      reader.pageDidChange(to: document.index(for: page) + 1)
+    func setDocument(_ document: PDFDocument?, on view: PDFView) {
+      isLoadingDocument = true
+      view.document = document
+      view.autoScales = true
+      navigationID = nil
+      retryCount = 0
+      isLoadingDocument = false
     }
 
-    func stop() { NotificationCenter.default.removeObserver(self, name: .PDFViewPageChanged, object: view) }
+    func applyPendingNavigation() {
+      guard let navigation = reader.navigation, navigationID != navigation.id else { return }
+      guard let view, view.window != nil, view.bounds.width > 0, view.bounds.height > 0 else {
+        scheduleRetry()
+        return
+      }
+      guard let document = view.document, let page = document.page(at: navigation.page - 1) else { return }
+      isApplyingNavigation = true
+      view.layoutIfNeeded()
+      view.go(to: page)
+      let currentIndex = view.currentPage.map { document.index(for: $0) }
+      let landed = currentIndex == navigation.page - 1
+      isApplyingNavigation = false
+      if landed || retryCount >= 10 {
+        navigationID = navigation.id
+        retryCount = 0
+        reader.pageDidChange(to: navigation.page)
+      } else {
+        retryCount += 1
+        scheduleRetry()
+      }
+    }
+
+    func applyPendingCapture(on view: PDFView) {
+      guard let requestID = reader.captureRequest, captureRequestID != requestID else { return }
+      captureRequestID = requestID
+      guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+      let renderer = UIGraphicsImageRenderer(bounds: view.bounds)
+      let image = renderer.image { _ in
+        view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+      }
+      if let data = image.pngData() {
+        _ = try? reader.addCapture(page: reader.currentPage, pngData: data)
+      }
+    }
+
+    private func scheduleRetry() {
+      guard !retryScheduled else { return }
+      retryScheduled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        self?.retryScheduled = false
+        self?.applyPendingNavigation()
+      }
+    }
+
+    @objc private func pageChanged() {
+      guard !isLoadingDocument, !isApplyingNavigation else { return }
+      if let navigation = reader.navigation, navigationID != navigation.id { return }
+      guard let view, let page = view.currentPage, let document = view.document else { return }
+      let index = document.index(for: page)
+      if index != NSNotFound { reader.pageDidChange(to: index + 1) }
+    }
+
+    func stop() {
+      NotificationCenter.default.removeObserver(self, name: .PDFViewPageChanged, object: view)
+      view = nil
+    }
   }
 }
 
@@ -63,18 +157,52 @@ struct MobileReaderView: View {
   @State private var contentsSheet = false
   @State private var goToPage = false
   @State private var ocr = false
+  @State private var keyboardVisible = false
+  @State private var capturesStripHidden = false
+  @AppStorage(PageNavigationPosition.storageKey) private var pageNavigationPosition = PageNavigationPosition.default
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     GeometryReader { geometry in
       HStack(spacing: 0) {
         if showsContentsInline {
           MobileContentsPane(reader: reader, dismissOnSelection: false)
-            .frame(width: 240)
+            .frame(width: availableWidth >= 1100 ? 214 : 192)
           Divider()
         }
         VStack(spacing: 0) {
+          if !reader.captures.isEmpty && !capturesStripHidden && !(showsAgentBelow && keyboardVisible) {
+            MobileCaptureStrip(reader: reader) {
+              capturesStripHidden = true
+            }
+          }
+          if let activeCapture = reader.activeCapture, !(showsAgentBelow && keyboardVisible) {
+            MobileCapturePane(reader: reader, capture: activeCapture)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+          }
           MobilePDFView(reader: reader)
-            .overlay(alignment: .bottom) { pagePill.padding(.bottom, showsAgentBelow ? 28 : 12) }
+            .overlay(alignment: .topTrailing) {
+              if !reader.captures.isEmpty && capturesStripHidden && !(showsAgentBelow && keyboardVisible) {
+                MobileCaptureRevealPill(count: reader.captures.count) {
+                  capturesStripHidden = false
+                }
+                .padding(.top, 10)
+                .padding(.trailing, 12)
+              }
+            }
+            .overlay(alignment: .bottom) {
+              if !(showsAgentBelow && keyboardVisible) {
+                pageControls.padding(.bottom, showsAgentBelow ? 20 : 12)
+              }
+            }
+            .overlay(alignment: pageNavigationPosition.alignment) {
+              if !(showsAgentBelow && keyboardVisible) {
+                verticalPageNavigation
+                  .padding(.horizontal, 16)
+                  .padding(.bottom, showsAgentBelow ? 20 : 12)
+              }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           if showsAgentBelow {
             MobileAgentView(model: model, reader: reader, agent: agent, compact: true) {
@@ -83,29 +211,59 @@ struct MobileReaderView: View {
             .background(Flat.panel)
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: Flat.cardRadius, topTrailingRadius: Flat.cardRadius))
             .shadow(color: .black.opacity(0.12), radius: 12, y: -2)
-            .padding(.top, -16)
-            .frame(height: geometry.size.height * 0.55)
+            .padding(.top, -8)
+            .frame(height: agentBelowHeight(for: geometry.size.height))
           }
         }
         if showsAgentInline {
           Divider()
           MobileAgentView(model: model, reader: reader, agent: agent)
-            .frame(width: min(760, max(480, availableWidth * 0.5)))
+            .frame(width: min(440, max(320, availableWidth * 0.36)))
         }
       }
       .onAppear { availableWidth = geometry.size.width }
       .onChange(of: geometry.size.width) { _, width in availableWidth = width }
     }
     .background(Flat.panel)
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+      keyboardVisible = true
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+      keyboardVisible = false
+    }
     .navigationTitle(reader.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        if isPad && availableWidth >= 740 {
+          Button(action: showContents) {
+            Image(systemName: "list.bullet")
+          }
+          .accessibilityLabel("Contents")
+          Button { ocr = true } label: {
+            Image(systemName: "text.viewfinder")
+          }
+          .accessibilityLabel("Run OCR")
+        } else {
+          Menu {
+            Button("Contents", systemImage: "list.bullet", action: showContents)
+            Button("Run OCR", systemImage: "text.viewfinder") { ocr = true }
+          } label: {
+            Image(systemName: "ellipsis")
+          }
+          .accessibilityLabel("Reading Tools")
+        }
         Button {
-          if isPad && availableWidth >= 760 { contentsVisible.toggle() } else { contentsSheet = true }
-        } label: { Image(systemName: "list.bullet") }.accessibilityLabel("Contents")
-        Button { ocr = true } label: { Image(systemName: "text.viewfinder") }.accessibilityLabel("Run OCR")
-        Button { model.showingAgent.toggle() } label: { Image(systemName: "bubble.left.and.bubble.right") }.accessibilityLabel("Show or hide agent")
+          capturesStripHidden = false
+          reader.requestCapture()
+        } label: {
+          Image(systemName: "camera.viewfinder")
+        }
+        .accessibilityLabel("Capture Visible Screen")
+        Button { model.showingAgent.toggle() } label: {
+          Image(systemName: model.showingAgent ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+        }
+        .accessibilityLabel(model.showingAgent ? "Hide Agent" : "Show Agent")
       }
     }
     .sheet(isPresented: $contentsSheet) { MobileContentsView(reader: reader) }
@@ -129,22 +287,68 @@ struct MobileReaderView: View {
     .onChange(of: reader.currentPage) { _, _ in agent.scheduleHistoryReload() }
   }
 
-  /// A floating page counter over the PDF; tap to go to a page.
-  private var pagePill: some View {
+  private func showContents() {
+    if canShowContentsInline { contentsVisible.toggle() } else { contentsSheet = true }
+  }
+
+  private func agentBelowHeight(for availableHeight: CGFloat) -> CGFloat {
+    guard keyboardVisible else { return availableHeight * 0.52 }
+    return min(availableHeight, max(availableHeight * 0.85, 320))
+  }
+
+  private var pageControls: some View {
     Button { goToPage = true } label: {
       Text("\(reader.currentPage) / \(reader.pageCount)")
-        .font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
-        .padding(.horizontal, 14).padding(.vertical, 6)
-        .background(Flat.ink.opacity(0.85), in: Capsule())
+        .font(.footnote.weight(.semibold))
+        .monospacedDigit()
+        .padding(.horizontal, 14)
+        .frame(minWidth: 56, minHeight: 38)
+        .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
     .accessibilityLabel("Go to page, \(reader.currentPage) of \(reader.pageCount)")
+    .foregroundStyle(.white)
+    .buttonStyle(.plain)
+    .background(Flat.ink, in: Capsule())
+    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+  }
+
+  private var verticalPageNavigation: some View {
+    VStack(spacing: 0) {
+      pageArrow("Previous page", symbol: "chevron.up", offset: -1)
+      Divider()
+        .background(Color.white.opacity(0.2))
+        .frame(width: 24)
+      pageArrow("Next page", symbol: "chevron.down", offset: 1)
+    }
+    .foregroundStyle(.white)
+    .buttonStyle(.plain)
+    .background(Flat.ink, in: Capsule())
+    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+  }
+
+  private func pageArrow(_ label: String, symbol: String, offset: Int) -> some View {
+    let target = reader.currentPage + offset
+    let disabled = !(1...max(1, reader.pageCount)).contains(target) || reader.pageCount == 0
+    return Button { reader.goToPage(target) } label: {
+      Image(systemName: symbol)
+        .font(.subheadline.weight(.semibold))
+        .frame(width: 44, height: 44)
+        .opacity(disabled ? 0.35 : 1)
+        .contentShape(Rectangle())
+    }
+    .accessibilityLabel(label)
+    .disabled(disabled)
   }
 
   private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-  private var showsContentsInline: Bool { isPad && availableWidth >= 760 && contentsVisible }
+  private var canShowContentsInline: Bool {
+    isPad && !typeSize.isAccessibilitySize && availableWidth >= (showsAgentInline ? 1100 : 740)
+  }
+  private var showsContentsInline: Bool { canShowContentsInline && contentsVisible }
   private var showsAgentBelow: Bool { model.showingAgent && !showsAgentInline }
-  private var showsAgentInline: Bool { isPad && availableWidth >= 1000 && model.showingAgent }
+  private var showsAgentInline: Bool {
+    isPad && !typeSize.isAccessibilitySize && availableWidth >= 780 && model.showingAgent
+  }
 }
 
 struct MobileContentsView: View {
@@ -171,12 +375,12 @@ struct MobileContentsPane: View {
       Picker("Contents", selection: $thumbnails) {
         Text("Outline").tag(false)
         Text("Pages").tag(true)
-      }.pickerStyle(.segmented).padding(.horizontal)
+      }.pickerStyle(.segmented).padding([.top, .horizontal], 12)
       if thumbnails {
         ScrollView {
           LazyVStack {
             ForEach(1...max(reader.pageCount, 1), id: \.self) { page in
-              MobilePageThumbnail(reader: reader, page: page) { navigate(page) }
+              MobilePageThumbnail(reader: reader, page: page, selected: reader.currentPage == page) { navigate(page) }
             }
           }.padding()
         }
@@ -192,7 +396,10 @@ struct MobileContentsPane: View {
         }.listStyle(.plain)
       }
     }
-    .background(Flat.panel)
+    .background(Flat.canvas)
+    .task {
+      if reader.outlineRows.isEmpty { thumbnails = true }
+    }
   }
 
   private func navigate(_ page: Int) {
@@ -204,6 +411,7 @@ struct MobileContentsPane: View {
 private struct MobilePageThumbnail: View {
   let reader: ReaderViewModel
   let page: Int
+  let selected: Bool
   let navigate: () -> Void
   @State private var image: CGImage?
 
@@ -215,9 +423,14 @@ private struct MobilePageThumbnail: View {
         } else {
           Image(systemName: "doc.richtext").frame(height: 140)
         }
-        Text("Page \(page)")
+        Text("Page \(page)").font(.footnote.weight(selected ? .semibold : .regular))
       }
+      .frame(maxWidth: .infinity)
+      .padding(8)
+      .background(selected ? Flat.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
     }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? [.isSelected] : [])
     .accessibilityLabel("Open page \(page)")
     .task(id: page) { image = try? await reader.thumbnail(page: page) }
     .onDisappear { image = nil }

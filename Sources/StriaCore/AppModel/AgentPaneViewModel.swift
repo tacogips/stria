@@ -32,6 +32,7 @@ public enum VendorAvailability: Equatable, Sendable {
 public final class AgentPaneViewModel {
   public var onLocalChange: (() -> Void)?
   public var scope: AgentScope = .page
+  public var includeActiveCapture = false
   public var input = ""
   public var speechInput: SpeechInputController?
   public var dictationState: DictationState { speechInput?.state ?? .idle }
@@ -75,6 +76,7 @@ public final class AgentPaneViewModel {
   private var credentialRevision = 0
   private var sendTask: Task<Void, Never>?
   private var historyReloadTask: Task<Void, Never>?
+  private var activeThreadSaveTask: Task<Void, Never>?
   private let historyDebounce: Duration
 
   public init(library: StriaLibrary, reader: ReaderViewModel, historyDebounce: Duration = .milliseconds(300),
@@ -167,12 +169,59 @@ public final class AgentPaneViewModel {
 
   /// Starts `send()` as a cancellable task (the view's Send button).
   public func submit() {
-    sendTask = Task { [weak self] in await self?.send() }
+    guard !inFlight, sendTask == nil else { return }
+    sendTask = Task { [weak self] in
+      await self?.send()
+      self?.sendTask = nil
+    }
   }
 
   /// Cancels the in-flight question; nothing is persisted for it.
   public func cancel() {
     sendTask?.cancel()
+  }
+
+  /// Restores the last active conversation for this PDF when reopening it,
+  /// without changing the reader's restored reading position.
+  public func restoreLastConversation() async {
+    guard !inFlight else { return }
+    let preference = (try? await library.lastActiveThread(documentId: reader.documentId)) ?? .unset
+    let targetThreadId: String?
+    switch preference {
+    case .newChat:
+      targetThreadId = nil
+    case .thread(let id):
+      targetThreadId = id
+    case .unset:
+      targetThreadId = (try? await library.threadOverviews(documentId: reader.documentId, page: nil, limit: 1))?.first?.threadId
+    }
+    guard let targetThreadId else {
+      threadId = nil
+      transcript = []
+      currentThread = nil
+      return
+    }
+    let messages = (try? await library.threadMessages(threadId: targetThreadId)) ?? []
+    guard !messages.isEmpty else {
+      threadId = nil
+      transcript = []
+      currentThread = nil
+      return
+    }
+    threadId = targetThreadId
+    transcript = messages
+    currentThread = try? await library.threadOverview(threadId: targetThreadId)
+  }
+
+  public func flushPendingState() async {
+    await activeThreadSaveTask?.value
+  }
+
+  public func refreshAfterSync() async {
+    await reloadHistory()
+    if !inFlight, threadId != nil {
+      await reloadTranscript()
+    }
   }
 
   /// Reloads history after a short pause; page changes while scrolling
@@ -205,9 +254,10 @@ public final class AgentPaneViewModel {
 
   public var scopeDescription: String {
     let page = reader.currentPage
+    let base: String
     switch scope {
     case .page:
-      return "Sees page \(page)"
+      base = "Sees page \(page)"
     case .nearby:
       let config = library.environment.config.agent
       let cap = min(max(config.maxImages, 1), 10)
@@ -218,11 +268,18 @@ public final class AgentPaneViewModel {
         let rightDistance = abs($1 - page)
         return leftDistance == rightDistance ? $0 < $1 : leftDistance < rightDistance
       }.prefix(cap).sorted()
-      guard let first = pages.first, let last = pages.last else { return "Sees page \(page)" }
-      return first == last ? "Sees page \(first)" : "Sees pages \(first)-\(last)"
+      if let first = pages.first, let last = pages.last {
+        base = first == last ? "Sees page \(first)" : "Sees pages \(first)-\(last)"
+      } else {
+        base = "Sees page \(page)"
+      }
     case .document:
-      return "Sees up to \(library.environment.config.agent.maxImages) relevant pages of \(reader.title), including page \(page)"
+      base = "Sees up to \(library.environment.config.agent.maxImages) relevant pages of \(reader.title), including page \(page)"
     }
+    if includeActiveCapture, let capture = reader.activeCapture {
+      return "\(base), plus capture (p. \(capture.page))"
+    }
+    return base
   }
 
   public func send() async {
@@ -239,7 +296,8 @@ public final class AgentPaneViewModel {
     defer { onLocalChange?() }
     inFlight = true
     notice = nil
-    let requestThreadId = threadId ?? UUID().uuidString
+    let previousThreadId = threadId
+    let requestThreadId = previousThreadId ?? UUID().uuidString
     threadId = requestThreadId
     let context: AskContext
     switch scope {
@@ -256,12 +314,20 @@ public final class AgentPaneViewModel {
     transcript.append(ChatMessageRecord(id: Self.pendingMessageID, threadId: requestThreadId, role: .user, status: .ok,
                                         content: question, documentId: reader.documentId, pageNumber: reader.currentPage,
                                         createdAt: Date()))
-    let request = AskRequest(question: question, context: context, threadId: requestThreadId, selection: selection) { [weak self] chunk in
+    let captures: [CapturedImageContext]
+    if includeActiveCapture, let capture = reader.activeCapture {
+      captures = [CapturedImageContext(docId: capture.documentId, title: reader.title, page: capture.page, imagePath: capture.imageURL)]
+    } else {
+      captures = []
+    }
+    let request = AskRequest(question: question, context: context, threadId: requestThreadId,
+                             selection: selection, captures: captures) { [weak self] chunk in
       Task { @MainActor in self?.appendStreamedChunk(chunk) }
     }
     do {
       _ = try await library.ask(request)
       input = ""
+      await persistActiveThread(.thread(requestThreadId))
       await reloadTranscript()
       await reloadHistory()
       if library.environment.config.agent.autoSummarize {
@@ -274,16 +340,20 @@ public final class AgentPaneViewModel {
         }
       }
     } catch let error as StriaError where error.code == .serviceFailed {
+      await persistActiveThread(.thread(requestThreadId))
       await reloadTranscript()
       await reloadHistory()
     } catch is CancellationError {
       transcript.removeAll { $0.id == Self.pendingMessageID }
+      threadId = previousThreadId
       notice = "Cancelled"
     } catch let error as StriaError where error.code == .serviceUnavailable {
       transcript.removeAll { $0.id == Self.pendingMessageID }
+      threadId = previousThreadId
       notice = error.message
     } catch {
       transcript.removeAll { $0.id == Self.pendingMessageID }
+      threadId = previousThreadId
       notice = error.localizedDescription
     }
     streamingAnswer = nil
@@ -310,6 +380,7 @@ public final class AgentPaneViewModel {
     transcript = []
     currentThread = nil
     notice = nil
+    scheduleActiveThreadSave(.newChat)
   }
 
   /// The header title: the AI title, else the first question, else "New Chat".
@@ -330,7 +401,9 @@ public final class AgentPaneViewModel {
     do {
       _ = try await library.titleThread(threadId: target, selection: selection ?? self.selection)
     } catch {
-      notice = "Could not title the conversation: " + ((error as? StriaError)?.message ?? error.localizedDescription)
+      if target == self.threadId {
+        notice = "Could not title the conversation: " + ((error as? StriaError)?.message ?? error.localizedDescription)
+      }
     }
     if target == self.threadId { currentThread = try? await library.threadOverview(threadId: target) }
     await reloadHistory()
@@ -349,9 +422,12 @@ public final class AgentPaneViewModel {
 
   /// Opens a conversation from the History tab and jumps to its page.
   public func selectThread(_ thread: ThreadOverview) async {
+    guard !inFlight else { return }
     cancelDictation()
+    notice = nil
     threadId = thread.threadId
     await reloadTranscript()
+    await persistActiveThread(.thread(thread.threadId))
     if thread.documentId == reader.documentId, let page = thread.pageNumber { reader.goToPage(page) }
   }
 
@@ -402,8 +478,11 @@ public final class AgentPaneViewModel {
     do {
       _ = try await library.summarizeThread(threadId: threadId, selection: selection ?? self.selection)
     } catch {
-      notice = "Could not summarize the conversation: " + ((error as? StriaError)?.message ?? error.localizedDescription)
+      if threadId == self.threadId {
+        notice = "Could not summarize the conversation: " + ((error as? StriaError)?.message ?? error.localizedDescription)
+      }
     }
+    if threadId == self.threadId { currentThread = try? await library.threadOverview(threadId: threadId) }
     await reloadHistory()
   }
 
@@ -412,6 +491,21 @@ public final class AgentPaneViewModel {
     return CitationParser.markers(in: message.content).compactMap { marker in
       guard marker.docId == reader.documentId, seen.insert(marker.page).inserted else { return nil }
       return marker.page
+    }
+  }
+
+  private func persistActiveThread(_ preference: ActiveThreadPreference) async {
+    activeThreadSaveTask?.cancel()
+    activeThreadSaveTask = nil
+    try? await library.setLastActiveThread(documentId: reader.documentId, preference: preference)
+  }
+
+  private func scheduleActiveThreadSave(_ preference: ActiveThreadPreference) {
+    activeThreadSaveTask?.cancel()
+    let documentId = reader.documentId
+    let library = self.library
+    activeThreadSaveTask = Task {
+      try? await library.setLastActiveThread(documentId: documentId, preference: preference)
     }
   }
 
