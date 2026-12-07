@@ -22,6 +22,13 @@ enum PageNavigationPosition: String, CaseIterable, Sendable {
     case .bottomRight: .bottomTrailing
     }
   }
+
+  var oppositeAlignment: Alignment {
+    switch self {
+    case .bottomLeft: .bottomTrailing
+    case .bottomRight: .bottomLeading
+    }
+  }
 }
 
 /// PDFKit owns scrolling; the core reader owns navigation and reading position.
@@ -203,6 +210,13 @@ struct MobileReaderView: View {
                   .padding(.bottom, showsAgentBelow ? 20 : 12)
               }
             }
+            .overlay(alignment: pageNavigationPosition.oppositeAlignment) {
+              if !(showsAgentBelow && keyboardVisible) {
+                bottomAgentButton
+                  .padding(.horizontal, 16)
+                  .padding(.bottom, showsAgentBelow ? 20 : 12)
+              }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           if showsAgentBelow {
             MobileAgentView(model: model, reader: reader, agent: agent, compact: true) {
@@ -308,22 +322,36 @@ struct MobileReaderView: View {
     .accessibilityLabel("Go to page, \(reader.currentPage) of \(reader.pageCount)")
     .foregroundStyle(.white)
     .buttonStyle(.plain)
-    .background(Flat.ink, in: Capsule())
-    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+    .background(Flat.ink.opacity(0.60), in: Capsule())
+    .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
   }
 
   private var verticalPageNavigation: some View {
     VStack(spacing: 0) {
       pageArrow("Previous page", symbol: "chevron.up", offset: -1)
       Divider()
-        .background(Color.white.opacity(0.2))
+        .background(Color.white.opacity(0.25))
         .frame(width: 24)
       pageArrow("Next page", symbol: "chevron.down", offset: 1)
     }
     .foregroundStyle(.white)
     .buttonStyle(.plain)
-    .background(Flat.ink, in: Capsule())
-    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+    .background(Flat.ink.opacity(0.60), in: Capsule())
+    .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
+  }
+
+  private var bottomAgentButton: some View {
+    Button { model.showingAgent.toggle() } label: {
+      Image(systemName: model.showingAgent ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+        .font(.subheadline.weight(.semibold))
+        .frame(width: 44, height: 44)
+        .contentShape(Circle())
+    }
+    .foregroundStyle(.white)
+    .buttonStyle(.plain)
+    .background(Flat.ink.opacity(0.60), in: Circle())
+    .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
+    .accessibilityLabel(model.showingAgent ? "Hide Agent" : "Show Agent")
   }
 
   private func pageArrow(_ label: String, symbol: String, offset: Int) -> some View {

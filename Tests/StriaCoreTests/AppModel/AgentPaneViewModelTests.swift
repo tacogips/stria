@@ -274,8 +274,10 @@ import Testing
     let lastRequest = try #require(await fakeAgent.requests.last)
     #expect(lastRequest.history.map(\.content) == ["First question about A", "Answer one"])
 
-    // Explicit New Chat persists across book list round-trip.
+    // Explicit New Chat clears draft input and persists across book list round-trip.
+    reopenedAgent.input = "unsent draft"
     reopenedAgent.newChat()
+    #expect(reopenedAgent.input.isEmpty)
     await app.showLibrary()
     await app.open(documentId: docA.id)
     let afterNewChat = try #require(app.agent)

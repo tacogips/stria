@@ -376,6 +376,7 @@ public final class AgentPaneViewModel {
   public func newChat() {
     guard !inFlight else { return }
     cancelDictation()
+    input = ""
     threadId = nil
     transcript = []
     currentThread = nil

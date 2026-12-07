@@ -90,6 +90,20 @@ struct MobileAgentView: View {
             Task { await agent.retitle() }
           }
           .disabled(agent.threadId == nil || agent.isTitlingCurrentChat)
+          Button {
+            agent.newChat()
+            inputFocused = true
+          } label: {
+            Label("Clear", systemImage: "square.and.pencil")
+              .font(.caption.weight(.medium))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 3)
+              .background(Flat.assistantBubble, in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .disabled(agent.inFlight)
+          .accessibilityLabel("Clear chat and start new chat")
         }
         .padding(.horizontal, 16).padding(.bottom, 2)
       }
