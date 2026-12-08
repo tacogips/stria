@@ -100,6 +100,49 @@ extension StriaStore {
     }
   }
 
+  /// Replaces only a page's stored tags (`ocr_tags_json`), leaving OCR text and status untouched.
+  public func setPageTags(documentId: String, page: Int, tags: [String]) throws {
+    let tagsJSON = String(bytes: try JSONEncoder().encode(tags), encoding: .utf8) ?? "[]"
+    let update = try database.prepare("UPDATE pages SET ocr_tags_json=? WHERE document_id=? AND page_number=?")
+    try update.bind(tagsJSON, at: 1).bind(documentId, at: 2).bind(page, at: 3)
+    _ = try update.step()
+    guard database.changes > 0 else { throw StriaError.pageNotFound("Page \(page) not found in document \(documentId)") }
+  }
+
+  /// Aggregates every stored page tag across a document, sorted by page count
+  /// descending and then alphabetically.
+  public func documentTagIndex(documentId: String) throws -> [DocumentTagSummary] {
+    let statement = try database.prepare("""
+      SELECT page_number, ocr_tags_json FROM pages
+      WHERE document_id=? AND ocr_tags_json IS NOT NULL
+      ORDER BY page_number
+      """)
+    try statement.bind(documentId, at: 1)
+    var displayByKey: [String: String] = [:]
+    var pagesByKey: [String: [Int]] = [:]
+    while try statement.step() {
+      let pageNumber = statement.int(0)
+      guard let raw = statement.string(1),
+            let tags = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else { continue }
+      var seenOnPage = Set<String>()
+      for tag in tags {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { continue }
+        let key = trimmed.lowercased()
+        guard seenOnPage.insert(key).inserted else { continue }
+        if displayByKey[key] == nil { displayByKey[key] = trimmed }
+        pagesByKey[key, default: []].append(pageNumber)
+      }
+    }
+    return pagesByKey.compactMap { key, pages in
+      guard let display = displayByKey[key] else { return nil }
+      return DocumentTagSummary(tag: display, pages: pages)
+    }.sorted { lhs, rhs in
+      if lhs.pages.count != rhs.pages.count { return lhs.pages.count > rhs.pages.count }
+      return lhs.tag.localizedCaseInsensitiveCompare(rhs.tag) == .orderedAscending
+    }
+  }
+
   private func pageInfoRecord(_ row: Statement) throws -> PageInfo {
     guard let docId = row.string(0), let rawFormat = row.string(2), let format = ImageFormat(rawValue: rawFormat),
           let rawStatus = row.string(5), let status = OCRStatus(rawValue: rawStatus) else {

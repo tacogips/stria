@@ -16,8 +16,10 @@ struct MobileSettingsView: View {
   var body: some View {
     NavigationStack {
       List {
+        defaultModelSection
         ocrSection
         summarySection
+        tagSection
         VoiceInputSettingsSection(settings: settings)
         MobileAPIKeySection(settings: settings)
         Section("Agent Chat") {
@@ -69,12 +71,55 @@ struct MobileSettingsView: View {
     }
   }
 
+  private var defaultModelSection: some View {
+    Section {
+      NavigationLink {
+        VendorList(selection: $settings.defaultVendor, options: settings.defaultVendorOptions)
+      } label: {
+        LabeledContent("Vendor", value: SettingsViewModel.displayName(for: settings.defaultVendor))
+      }
+      .onChange(of: settings.defaultVendor) { _, _ in settings.applyDefaultModelSuggestions() }
+      if SettingsViewModel.needsModel(settings.defaultVendor) {
+        ModelField(settings: settings, vendor: settings.defaultVendor, model: $settings.defaultModel)
+      }
+    } header: {
+      Text("Default AI Model")
+    } footer: {
+      Text("Used automatically for AI Chat, Tag Extraction, Page Summaries, and OCR unless overridden below.")
+    }
+  }
+
+  private var tagSection: some View {
+    Section {
+      NavigationLink {
+        VendorList(selection: $settings.tagVendor, options: settings.tagVendorOptions)
+      } label: {
+        LabeledContent("Vendor", value: overrideVendorLabel(settings.tagVendor))
+      }
+      .onChange(of: settings.tagVendor) { _, _ in settings.applyTagSuggestions() }
+      if SettingsViewModel.needsModel(settings.tagVendor) {
+        ModelField(settings: settings, vendor: settings.tagVendor, model: $settings.tagModel)
+      }
+    } header: {
+      Text("Tag Extraction")
+    } footer: {
+      Text("Leave unset to use the Default AI Model (or on-device keyword extraction if no default model is configured).")
+    }
+  }
+
+  private func overrideVendorLabel(_ vendor: String) -> String {
+    if vendor == SettingsViewModel.notConfigured, settings.defaultVendor != SettingsViewModel.notConfigured {
+      return "Default (\(SettingsViewModel.displayName(for: settings.defaultVendor)))"
+    }
+    return SettingsViewModel.displayName(for: vendor)
+  }
+
   private var ocrSection: some View {
     Section("OCR") {
       NavigationLink {
         VendorList(selection: $settings.ocrVendor, options: settings.ocrVendorOptions)
       } label: {
-        LabeledContent("Vendor", value: SettingsViewModel.displayName(for: settings.ocrVendor))
+        LabeledContent("Vendor", value: overrideVendorLabel(settings.ocrVendor))
       }
       .onChange(of: settings.ocrVendor) { _, _ in
         settings.ocrAPIKeyEnvironment = SettingsViewModel.suggestedAPIKeyEnvironment(for: settings.ocrVendor) ?? ""
@@ -97,7 +142,7 @@ struct MobileSettingsView: View {
       NavigationLink {
         VendorList(selection: $settings.summaryVendor, options: settings.summaryVendorOptions)
       } label: {
-        LabeledContent("Vendor", value: SettingsViewModel.displayName(for: settings.summaryVendor))
+        LabeledContent("Vendor", value: overrideVendorLabel(settings.summaryVendor))
       }
       .onChange(of: settings.summaryVendor) { _, _ in settings.applySummarySuggestions() }
       if SettingsViewModel.needsModel(settings.summaryVendor) {

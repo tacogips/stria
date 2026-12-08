@@ -160,10 +160,11 @@ struct MobileReaderView: View {
   @Bindable var reader: ReaderViewModel
   let agent: AgentPaneViewModel
   @State private var availableWidth: CGFloat = 0
-  @State private var contentsVisible = true
+  @AppStorage("mobileContentsVisible") private var contentsVisible = true
   @State private var contentsSheet = false
   @State private var goToPage = false
   @State private var ocr = false
+  @State private var tagsSheet = false
   @State private var keyboardVisible = false
   @State private var capturesStripHidden = false
   @AppStorage(PageNavigationPosition.storageKey) private var pageNavigationPosition = PageNavigationPosition.default
@@ -173,8 +174,10 @@ struct MobileReaderView: View {
     GeometryReader { geometry in
       HStack(spacing: 0) {
         if showsContentsInline {
-          MobileContentsPane(reader: reader, dismissOnSelection: false)
-            .frame(width: availableWidth >= 1100 ? 214 : 192)
+          MobileContentsPane(reader: reader, dismissOnSelection: false) {
+            withAnimation(.easeInOut(duration: 0.2)) { contentsVisible = false }
+          }
+          .frame(width: availableWidth >= 1100 ? 214 : 192)
           Divider()
         }
         VStack(spacing: 0) {
@@ -251,9 +254,9 @@ struct MobileReaderView: View {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if isPad && availableWidth >= 740 {
           Button(action: showContents) {
-            Image(systemName: "list.bullet")
+            Image(systemName: canShowContentsInline ? "sidebar.leading" : "list.bullet")
           }
-          .accessibilityLabel("Contents")
+          .accessibilityLabel(showsContentsInline ? "Hide Contents" : "Show Contents")
           Button { ocr = true } label: {
             Image(systemName: "text.viewfinder")
           }
@@ -274,13 +277,14 @@ struct MobileReaderView: View {
           Image(systemName: "camera.viewfinder")
         }
         .accessibilityLabel("Capture Visible Screen")
-        Button { model.showingAgent.toggle() } label: {
-          Image(systemName: model.showingAgent ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+        Button { tagsSheet = true } label: {
+          Image(systemName: "tag")
         }
-        .accessibilityLabel(model.showingAgent ? "Hide Agent" : "Show Agent")
+        .accessibilityLabel("Tags")
       }
     }
     .sheet(isPresented: $contentsSheet) { MobileContentsView(reader: reader) }
+    .sheet(isPresented: $tagsSheet) { MobileTagsSheet(model: model, reader: reader) }
     .sheet(isPresented: $goToPage) {
       NavigationStack {
         Form {
@@ -302,7 +306,11 @@ struct MobileReaderView: View {
   }
 
   private func showContents() {
-    if canShowContentsInline { contentsVisible.toggle() } else { contentsSheet = true }
+    if canShowContentsInline {
+      withAnimation(.easeInOut(duration: 0.2)) { contentsVisible.toggle() }
+    } else {
+      contentsSheet = true
+    }
   }
 
   private func agentBelowHeight(for availableHeight: CGFloat) -> CGFloat {
@@ -395,15 +403,25 @@ struct MobileContentsView: View {
 struct MobileContentsPane: View {
   let reader: ReaderViewModel
   let dismissOnSelection: Bool
+  var onClose: (() -> Void)?
   @Environment(\.dismiss) private var dismiss
   @State private var thumbnails = false
 
   var body: some View {
-    VStack {
-      Picker("Contents", selection: $thumbnails) {
-        Text("Outline").tag(false)
-        Text("Pages").tag(true)
-      }.pickerStyle(.segmented).padding([.top, .horizontal], 12)
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Picker("Contents", selection: $thumbnails) {
+          Text("Outline").tag(false)
+          Text("Pages").tag(true)
+        }
+        .pickerStyle(.segmented)
+        if let onClose {
+          MobileToolbarIcon(symbol: "xmark", label: "Hide contents", diameter: 28, action: onClose)
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.top, 10)
+      .padding(.bottom, 8)
       if thumbnails {
         ScrollView {
           LazyVStack {
@@ -415,10 +433,18 @@ struct MobileContentsPane: View {
       } else if reader.outlineRows.isEmpty {
         ContentUnavailableView("No Outline", systemImage: "list.bullet", description: Text("Use Pages to browse thumbnails."))
       } else {
+        MobileRecentOutlineStrip(rows: reader.outlineRowsByRecency, currentOutlineNodeID: reader.currentOutlineNodeID) { row in
+          selectOutline(row)
+        }
+        Divider()
         List {
           OutlineGroup(reader.outlineRows, children: \.optionalChildren) { row in
-            Button { if let page = row.page { navigate(page) } } label: {
-              HStack { Text(row.title); Spacer(); if let page = row.page { Text("\(page)").foregroundStyle(.secondary) } }
+            Button { selectOutline(row) } label: {
+              HStack {
+                Text(row.title).lineLimit(1)
+                Spacer()
+                if let page = row.page { Text("\(page)").foregroundStyle(.secondary) }
+              }
             }.disabled(row.page == nil)
           }
         }.listStyle(.plain)
@@ -430,9 +456,103 @@ struct MobileContentsPane: View {
     }
   }
 
+  private func selectOutline(_ row: OutlineRow) {
+    reader.selectOutlineRow(row)
+    if dismissOnSelection { dismiss() }
+  }
+
   private func navigate(_ page: Int) {
     reader.goToPage(page)
     if dismissOnSelection { dismiss() }
+  }
+}
+
+/// Single-row strip of outline items sorted by most recently referenced, with a
+/// "more" icon to expand into multiple rows when items overflow one row.
+private struct MobileRecentOutlineStrip: View {
+  let rows: [OutlineRow]
+  let currentOutlineNodeID: String?
+  let onSelect: (OutlineRow) -> Void
+  @State private var expanded = false
+  @State private var stripWidth: CGFloat = 0
+
+  private static let chipSlotWidth: CGFloat = 92
+  private static let moreSlotWidth: CGFloat = 36
+  private static let horizontalPadding: CGFloat = 24
+
+  private var availableRowWidth: CGFloat { max(0, stripWidth - Self.horizontalPadding) }
+  private var allFitCapacity: Int { max(1, Int((availableRowWidth + 6) / Self.chipSlotWidth)) }
+  private var hasOverflow: Bool { stripWidth > 0 && rows.count > allFitCapacity }
+  private var collapsedCapacity: Int {
+    max(1, Int((max(0, availableRowWidth - Self.moreSlotWidth) + 6) / Self.chipSlotWidth))
+  }
+
+  var body: some View {
+    if !rows.isEmpty {
+      Group {
+        if expanded && hasOverflow {
+          LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 80, maximum: 140), spacing: 6)],
+            alignment: .leading,
+            spacing: 6
+          ) {
+            ForEach(rows) { row in outlineChip(row) }
+            moreButton
+          }
+        } else {
+          HStack(spacing: 6) {
+            let visible = hasOverflow ? Array(rows.prefix(collapsedCapacity)) : rows
+            ForEach(visible) { row in outlineChip(row) }
+            if hasOverflow { moreButton }
+            Spacer(minLength: 0)
+          }
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.bottom, 8)
+      .background(
+        GeometryReader { proxy in
+          Color.clear
+            .onAppear { stripWidth = proxy.size.width }
+            .onChange(of: proxy.size.width) { _, width in stripWidth = width }
+        }
+      )
+      .onChange(of: rows.count) { _, _ in
+        if !hasOverflow { expanded = false }
+      }
+    }
+  }
+
+  private func outlineChip(_ row: OutlineRow) -> some View {
+    let selected = row.id == currentOutlineNodeID
+    return Button { onSelect(row) } label: {
+      Text(row.title)
+        .font(.caption.weight(selected ? .semibold : .medium))
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .foregroundStyle(selected ? Color.white : Color.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: 110, alignment: .leading)
+        .background(selected ? Flat.ink : Flat.panel, in: Capsule())
+        .overlay { Capsule().stroke(Flat.border.opacity(0.45), lineWidth: 1) }
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var moreButton: some View {
+    Button {
+      withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+    } label: {
+      Image(systemName: expanded ? "chevron.up" : "ellipsis")
+        .font(.caption.weight(.bold))
+        .foregroundStyle(expanded ? Color.white : Flat.accent)
+        .frame(width: 28, height: 26)
+        .background(expanded ? Flat.ink : Flat.panel, in: Capsule())
+        .overlay { Capsule().stroke(Flat.border.opacity(0.45), lineWidth: 1) }
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(expanded ? "Show fewer outline items" : "Show more outline items")
   }
 }
 

@@ -86,9 +86,10 @@ public final class AgentPaneViewModel {
     self.reader = reader
     self.historyDebounce = historyDebounce
     self.processEnvironment = processEnvironment
-    // Start from config; loadSelection() replaces it with the last chat choice.
-    selectedVendor = library.environment.config.agent.vendor
-    selectedModel = library.environment.config.agent.model
+    // Start from config (agent or default AI model); loadSelection() replaces it with the last chat choice.
+    let initialSelection = library.environment.config.effectiveAgentSelection
+    selectedVendor = initialSelection?.vendor
+    selectedModel = initialSelection?.model
     speechInput = SpeechInputController(
       config: { library.environment.config.voice },
       makeEngine: speechEngineFactory ?? { voice in
@@ -108,14 +109,14 @@ public final class AgentPaneViewModel {
   public static let vendorOptions = KnownVendors.selectable
   public var vendorOptions: [String] { KnownVendors.selectable(on: library.environment.platform) }
 
-  /// Restores the last selection from SQLite (falling back to config).
+  /// Restores the last selection from SQLite (falling back to config or default AI model).
   public func loadSelection() async {
     if let stored = try? await library.lastAgentSelection() {
       selectedVendor = stored.vendor
       selectedModel = stored.model
-    } else if let vendor = library.environment.config.agent.vendor {
-      selectedVendor = vendor
-      selectedModel = library.environment.config.agent.model
+    } else if let fallback = library.environment.config.effectiveAgentSelection {
+      selectedVendor = fallback.vendor
+      selectedModel = fallback.model
     }
   }
 

@@ -13,23 +13,24 @@ struct PageSummaryCoordinator: Sendable {
 
   func run(documentId: String, request: PageSummaryRequest,
            onProgress: @escaping @Sendable (PageSummaryProgress) -> Void = { _ in }) async throws -> PageSummaryRunResult {
-    if let vendor = library.environment.config.summary.vendor {
+    let config = library.environment.config
+    if let vendor = config.effectiveSummarySelection?.vendor {
       try KnownVendors.requireAvailable(vendor, platform: library.environment.platform)
     }
     guard try await library.store.document(id: documentId) != nil else {
       throw StriaError.documentNotFound("Document not found: \(documentId)")
     }
-    let config = library.environment.config
-    guard let vendor = config.summary.vendor else {
+    guard let selection = config.effectiveSummarySelection else {
       return PageSummaryRunResult(docId: documentId, summarized: [], failures: [], skipped: [],
                                   unavailableReason: Self.notConfiguredReason)
     }
+    let vendor = selection.vendor
     var result = PageSummaryRunResult(docId: documentId, summarized: [], failures: [], skipped: [], unavailableReason: nil)
     if request.ocrFirst { try await ocrMissingText(documentId: documentId, selection: request.selection, into: &result, onProgress: onProgress) }
     let pages = try await selectedPages(documentId: documentId, selection: request.selection)
     let language = request.language ?? config.summary.language
     let instruction = request.instruction?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-    let settings = ServiceSettings(vendor: vendor, model: config.summary.model,
+    let settings = ServiceSettings(vendor: vendor, model: selection.model,
                                    apiKeyEnvironment: config.agent.credential(for: vendor),
                                    timeoutSeconds: config.summary.timeoutSeconds)
     let systemPrompt = PageSummaryDefaults.render(config.summary.prompt ?? PageSummaryDefaults.prompt, language: language)
@@ -91,7 +92,7 @@ struct PageSummaryCoordinator: Sendable {
       withoutText = pages.filter(pending.contains).sorted()
     }
     guard !withoutText.isEmpty else { return }
-    guard library.environment.config.ocr.isConfigured else {
+    guard library.environment.config.effectiveOCRConfig.isConfigured else {
       result.ocrUnavailableReason = OCRCoordinator.notConfiguredReason
       return
     }

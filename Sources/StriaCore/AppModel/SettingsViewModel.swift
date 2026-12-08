@@ -31,6 +31,10 @@ public final class SettingsViewModel {
   public var syncChats = true
   public var syncFolder = ""
   public var syncIntervalMinutes = 5
+  public var defaultVendor = notConfigured
+  public var defaultModel = ""
+  public var tagVendor = notConfigured
+  public var tagModel = ""
   public var ocrVendor = notConfigured
   public var ocrModel = ""
   public var ocrAPIKeyEnvironment = ""
@@ -61,6 +65,8 @@ public final class SettingsViewModel {
   /// Value of the model picker that reveals the free-text field.
   public static let customModel = "__custom__"
 
+  public var defaultVendorOptions: [String] { [Self.notConfigured] + KnownVendors.selectable(on: library.environment.platform) }
+  public var tagVendorOptions: [String] { [Self.notConfigured] + KnownVendors.selectable(on: library.environment.platform) }
   public var ocrVendorOptions: [String] { [Self.notConfigured, KnownVendors.pdfTextLayer] + KnownVendors.selectable(on: library.environment.platform) }
   public var summaryVendorOptions: [String] { [Self.notConfigured] + KnownVendors.selectable(on: library.environment.platform) }
 
@@ -176,6 +182,10 @@ public final class SettingsViewModel {
     syncChats = config.sync.chats
     syncFolder = config.sync.folder ?? ""
     syncIntervalMinutes = config.sync.intervalMinutes
+    defaultVendor = config.defaultModel.vendor ?? Self.notConfigured
+    defaultModel = config.defaultModel.model ?? ""
+    tagVendor = config.tags.vendor ?? Self.notConfigured
+    tagModel = config.tags.model ?? ""
     ocrVendor = config.ocr.vendor ?? Self.notConfigured
     ocrModel = config.ocr.model ?? ""
     ocrAPIKeyEnvironment = config.ocr.apiKeyEnvironment ?? ""
@@ -224,6 +234,20 @@ public final class SettingsViewModel {
 
   /// The credential variable a summary vendor uses (from Agent API Keys).
   public var summaryCredentialName: String { credentials[summaryVendor] ?? "" }
+
+  /// Fills an empty model with the default vendor's suggestion and drops a
+  /// model that belongs to another vendor.
+  public func applyDefaultModelSuggestions() {
+    if !defaultModel.isEmpty, !Self.modelMayBelong(defaultModel, to: defaultVendor) { defaultModel = "" }
+    if defaultModel.isEmpty, let model = Self.suggestedModel(for: defaultVendor) { defaultModel = model }
+  }
+
+  /// Fills an empty model with the tag vendor's suggestion and drops a
+  /// model that belongs to another vendor.
+  public func applyTagSuggestions() {
+    if !tagModel.isEmpty, !Self.modelMayBelong(tagModel, to: tagVendor) { tagModel = "" }
+    if tagModel.isEmpty, let model = Self.suggestedModel(for: tagVendor) { tagModel = model }
+  }
 
   /// Fills an empty model with the summary vendor's suggestion and drops a
   /// model that belongs to another vendor.
@@ -294,11 +318,15 @@ public final class SettingsViewModel {
                                          autoSend: voiceAutoSend, maxSeconds: voiceMaxSeconds)
     config.sync = SyncConfig(enabled: syncEnabled, documents: syncDocuments, ocr: syncOCR, summaries: syncSummaries,
                              chats: syncChats, folder: Self.trimmed(syncFolder), intervalMinutes: syncIntervalMinutes)
-    for vendor in [ocrVendor, summaryVendor, config.agent.vendor].compactMap({ $0 }) {
+    for vendor in [defaultVendor, tagVendor, ocrVendor, summaryVendor, config.agent.vendor].compactMap({ $0 }) {
       guard KnownVendors.isAvailableOnThisPlatform(vendor, platform: library.environment.platform) else {
         throw .config(KnownVendors.platformUnavailableReason)
       }
     }
+    config.defaultModel.vendor = defaultVendor == Self.notConfigured ? nil : defaultVendor
+    config.defaultModel.model = Self.trimmed(defaultModel)
+    config.tags.vendor = tagVendor == Self.notConfigured ? nil : tagVendor
+    config.tags.model = Self.trimmed(tagModel)
     config.ocr.vendor = ocrVendor == Self.notConfigured ? nil : ocrVendor
     config.ocr.model = Self.trimmed(ocrModel)
     config.ocr.apiKeyEnvironment = Self.trimmed(ocrAPIKeyEnvironment)
@@ -318,6 +346,12 @@ public final class SettingsViewModel {
     config.summary.autoRunAfterOCR = summaryAutoRun
     config.summary.language = Self.trimmed(summaryLanguage) ?? PageSummaryLanguage.auto
     config.summary.prompt = summaryPromptIsDefault ? nil : Self.trimmed(summaryPrompt)
+    if Self.needsModel(defaultVendor), config.defaultModel.model == nil {
+      throw .config("Default AI model: a model is required for \(Self.displayName(for: defaultVendor))")
+    }
+    if Self.needsModel(tagVendor), config.tags.model == nil {
+      throw .config("Tag extraction: a model is required for \(Self.displayName(for: tagVendor))")
+    }
     if Self.needsModel(summaryVendor), config.summary.model == nil {
       throw .config("Page summaries: a model is required for \(Self.displayName(for: summaryVendor))")
     }

@@ -148,4 +148,40 @@ import Testing
     await reader.close()
   }
 }
+
+@Test func capturesAndOutlineRowsOrderByMostRecentlyReferenced() async throws {
+  try await withAppModelDataRoot { paths in
+    let (library, source) = try makeAppModelFixture(paths: paths, pageTexts: ["1", "2", "3"])
+    let imported = try await library.importDocument(at: source, runOCR: false)
+    let reader = ReaderViewModel(library: library, documentId: imported.document.id)
+    try await reader.open()
+
+    let cap1 = try reader.addCapture(page: 1, pngData: Data([1]))
+    let cap2 = try reader.addCapture(page: 2, pngData: Data([2]))
+    let cap3 = try reader.addCapture(page: 3, pngData: Data([3]))
+    #expect(reader.captures.map(\.id) == [cap3.id, cap2.id, cap1.id])
+
+    // Selecting cap1 promotes it to the front.
+    reader.selectCapture(cap1.id)
+    #expect(reader.captures.map(\.id) == [cap1.id, cap3.id, cap2.id])
+
+    // Toggling cap2 open promotes cap2 to the front.
+    reader.toggleCapture(cap2.id)
+    #expect(reader.captures.map(\.id) == [cap2.id, cap1.id, cap3.id])
+
+    let rowA = OutlineRow(id: "0", title: "Ch 1", page: 1, children: [])
+    let rowB = OutlineRow(id: "1", title: "Ch 2", page: 2, children: [])
+    reader.selectOutlineRow(rowB)
+    #expect(reader.recentOutlineRowIDs == ["1"])
+    #expect(reader.requestedPage == 2)
+    reader.selectOutlineRow(rowA)
+    #expect(reader.recentOutlineRowIDs == ["0", "1"])
+    #expect(reader.requestedPage == 1)
+
+    reader.removeCapture(cap1.id)
+    reader.removeCapture(cap2.id)
+    reader.removeCapture(cap3.id)
+    await reader.close()
+  }
+}
 }

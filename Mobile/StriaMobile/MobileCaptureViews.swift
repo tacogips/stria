@@ -2,19 +2,51 @@ import SwiftUI
 import StriaCore
 import UIKit
 
-/// Compact top strip of captured viewport thumbnails. Tap a thumbnail to open
-/// or switch the top split-compare pane; tap the trailing button to hide the strip.
+/// Compact top strip of captured viewport thumbnails ordered by most recently
+/// referenced. When captures overflow one row, only the first row is shown with
+/// a "more" icon to expand all captures into multiple rows.
 struct MobileCaptureStrip: View {
   let reader: ReaderViewModel
   let onHide: () -> Void
+  @State private var expanded = false
+  @State private var stripWidth: CGFloat = 0
+
+  private static let itemSlotWidth: CGFloat = 48
+  private static let moreSlotWidth: CGFloat = 38
+  private static let controlsChromeWidth: CGFloat = 58
+
+  private var availableRowWidth: CGFloat { max(0, stripWidth - Self.controlsChromeWidth) }
+  private var allFitCapacity: Int { max(1, Int((availableRowWidth + 8) / Self.itemSlotWidth)) }
+  private var hasOverflow: Bool { stripWidth > 0 && reader.captures.count > allFitCapacity }
+  private var collapsedCapacity: Int {
+    max(1, Int((max(0, availableRowWidth - Self.moreSlotWidth) + 8) / Self.itemSlotWidth))
+  }
 
   var body: some View {
-    HStack(spacing: 8) {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+    HStack(alignment: .top, spacing: 8) {
+      if expanded && hasOverflow {
+        LazyVGrid(
+          columns: [GridItem(.adaptive(minimum: 40, maximum: 44), spacing: 8)],
+          alignment: .leading,
+          spacing: 8
+        ) {
           ForEach(reader.captures) { capture in
             captureIcon(capture)
           }
+          moreButton
+        }
+        .padding(.vertical, 6)
+        .padding(.leading, 12)
+      } else {
+        HStack(spacing: 8) {
+          let visible = hasOverflow ? Array(reader.captures.prefix(collapsedCapacity)) : reader.captures
+          ForEach(visible) { capture in
+            captureIcon(capture)
+          }
+          if hasOverflow {
+            moreButton
+          }
+          Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
         .padding(.leading, 12)
@@ -28,10 +60,47 @@ struct MobileCaptureStrip: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Hide captures")
+      .padding(.top, 10)
       .padding(.trailing, 10)
     }
+    .background(
+      GeometryReader { proxy in
+        Color.clear
+          .onAppear { stripWidth = proxy.size.width }
+          .onChange(of: proxy.size.width) { _, width in stripWidth = width }
+      }
+    )
     .background(Flat.panel.opacity(0.95))
     .overlay(alignment: .bottom) { Divider() }
+    .onChange(of: reader.captures.count) { _, _ in
+      if !hasOverflow { expanded = false }
+    }
+  }
+
+  private var moreButton: some View {
+    let remaining = max(0, reader.captures.count - collapsedCapacity)
+    return Button {
+      withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+    } label: {
+      VStack(spacing: 2) {
+        Image(systemName: expanded ? "chevron.up" : "ellipsis")
+          .font(.caption.weight(.bold))
+        if !expanded && remaining > 0 {
+          Text("+\(remaining)")
+            .font(.system(size: 9, weight: .semibold))
+            .monospacedDigit()
+        }
+      }
+      .foregroundStyle(expanded ? Color.white : Flat.accent)
+      .frame(width: 36, height: 46)
+      .background(expanded ? Flat.ink : Flat.assistantBubble, in: RoundedRectangle(cornerRadius: 6))
+      .overlay {
+        RoundedRectangle(cornerRadius: 6)
+          .stroke(Flat.border.opacity(0.5), lineWidth: 1)
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(expanded ? "Show fewer captures" : "Show \(remaining) more captures")
   }
 
   private func captureIcon(_ capture: PageCapture) -> some View {

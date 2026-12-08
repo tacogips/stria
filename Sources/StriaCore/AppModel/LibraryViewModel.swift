@@ -112,6 +112,11 @@ public final class LibraryViewModel {
   var summaryGenerations: [String: Int] = [:]
   /// The work of the running summary run per document (cancellable).
   var runningSummaryWork: [String: Task<PageSummaryRunResult, Error>] = [:]
+  /// Progress of whole-book tag extraction per document (absent when idle).
+  public private(set) var tagExtractionProgress: [String: TagExtractionProgress] = [:]
+  /// Bumped whenever page tags change, so tag sheets and summary panes reload.
+  public private(set) var tagRevision = 0
+  private var runningTagWork: [String: Task<Int, Error>] = [:]
 
   let library: StriaLibrary
   private var importTail: Task<Void, Never>?
@@ -198,6 +203,70 @@ public final class LibraryViewModel {
 
   /// Loads the first-page thumbnail once; a document still rendering is
   /// retried when its row refreshes as ready.
+  public var tagExtractorDescription: String {
+    if let selection = library.environment.config.effectiveTagSelection {
+      let model = selection.model.map { " (\($0))" } ?? ""
+      return "\(SettingsViewModel.displayName(for: selection.vendor))\(model)"
+    }
+    return "On-device keywords"
+  }
+
+  public func isExtractingTags(_ documentId: String) -> Bool {
+    tagExtractionProgress[documentId] != nil
+  }
+
+  @discardableResult
+  public func extractPageTags(documentId: String, page: Int) async -> [String] {
+    do {
+      let tags = try await library.extractPageTags(documentId: documentId, page: page)
+      tagRevision += 1
+      onLocalChange?()
+      return tags
+    } catch {
+      alert = (error as? StriaError)?.message ?? error.localizedDescription
+      return []
+    }
+  }
+
+  public func extractBookTags(documentId: String) async {
+    guard runningTagWork[documentId] == nil else { return }
+    let total = rows.first { $0.id == documentId }?.pageCount ?? 0
+    tagExtractionProgress[documentId] = TagExtractionProgress(completed: 0, total: total)
+    let library = self.library
+    let work = Task {
+      try await library.extractBookTags(documentId: documentId) { [weak self] progress in
+        Task { @MainActor in
+          guard let self, self.tagExtractionProgress[documentId] != nil else { return }
+          self.tagExtractionProgress[documentId] = progress
+        }
+      }
+    }
+    runningTagWork[documentId] = work
+    do {
+      _ = try await work.value
+      onLocalChange?()
+    } catch is CancellationError {
+      // User cancelled.
+    } catch {
+      alert = (error as? StriaError)?.message ?? error.localizedDescription
+    }
+    runningTagWork[documentId] = nil
+    tagExtractionProgress[documentId] = nil
+    tagRevision += 1
+  }
+
+  public func cancelTagExtraction(documentId: String) {
+    runningTagWork[documentId]?.cancel()
+  }
+
+  public func documentTags(documentId: String) async -> [DocumentTagSummary] {
+    (try? await library.documentTags(documentId: documentId)) ?? []
+  }
+
+  public func pageTags(documentId: String, page: Int) async -> [String] {
+    (try? await library.pageTags(documentId: documentId, page: page)) ?? []
+  }
+
   public func loadThumbnail(documentId: String) async {
     guard thumbnails[documentId] == nil, !thumbnailLoads.contains(documentId) else { return }
     thumbnailLoads.insert(documentId)

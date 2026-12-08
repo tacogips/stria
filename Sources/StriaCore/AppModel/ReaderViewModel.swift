@@ -61,13 +61,16 @@ public struct PageCapture: Identifiable, Equatable, Sendable {
   public let page: Int
   public let imageURL: URL
   public let createdAt: Date
+  public var lastReferencedAt: Date
 
-  public init(id: UUID = UUID(), documentId: String, page: Int, imageURL: URL, createdAt: Date = Date()) {
+  public init(id: UUID = UUID(), documentId: String, page: Int, imageURL: URL,
+              createdAt: Date = Date(), lastReferencedAt: Date? = nil) {
     self.id = id
     self.documentId = documentId
     self.page = page
     self.imageURL = imageURL
     self.createdAt = createdAt
+    self.lastReferencedAt = lastReferencedAt ?? createdAt
   }
 }
 
@@ -88,6 +91,7 @@ public final class ReaderViewModel {
   public var activeCapture: PageCapture? { captures.first { $0.id == activeCaptureID } }
   public private(set) var outline: [OutlineNode] = []
   public private(set) var outlineRows: [OutlineRow] = []
+  public private(set) var recentOutlineRowIDs: [String] = []
   public private(set) var currentOutlineNodeID: String?
   public private(set) var pdfDocument: PDFDocument?
   public var sidebarMode: SidebarMode = .contents
@@ -179,14 +183,54 @@ public final class ReaderViewModel {
     let fileURL = directory.appendingPathComponent("\(id.uuidString).png")
     try pngData.write(to: fileURL, options: .atomic)
     let clampedPage = pageCount > 0 ? min(max(page, 1), pageCount) : max(page, 1)
-    let capture = PageCapture(id: id, documentId: documentId, page: clampedPage, imageURL: fileURL)
-    captures.append(capture)
+    let now = Date()
+    let capture = PageCapture(id: id, documentId: documentId, page: clampedPage, imageURL: fileURL,
+                              createdAt: now, lastReferencedAt: now)
+    captures.insert(capture, at: 0)
     return capture
   }
 
   public func selectCapture(_ id: UUID?) {
     guard let id else { activeCaptureID = nil; return }
-    if captures.contains(where: { $0.id == id }) { activeCaptureID = id }
+    guard let index = captures.firstIndex(where: { $0.id == id }) else { return }
+    var capture = captures.remove(at: index)
+    capture.lastReferencedAt = Date()
+    captures.insert(capture, at: 0)
+    activeCaptureID = id
+  }
+
+  public func selectOutlineRow(_ row: OutlineRow) {
+    recentOutlineRowIDs.removeAll { $0 == row.id }
+    recentOutlineRowIDs.insert(row.id, at: 0)
+    if let page = row.page { goToPage(page) }
+  }
+
+  /// Flattened navigable outline rows ordered by most recently referenced first,
+  /// followed by remaining rows in document order.
+  public var outlineRowsByRecency: [OutlineRow] {
+    var flat: [OutlineRow] = []
+    Self.flattenOutlineRows(outlineRows, into: &flat)
+    let navigable = flat.filter { $0.page != nil }
+    guard !recentOutlineRowIDs.isEmpty else { return navigable }
+    let byID = Dictionary(uniqueKeysWithValues: navigable.map { ($0.id, $0) })
+    var ordered: [OutlineRow] = []
+    var seen = Set<String>()
+    for id in recentOutlineRowIDs {
+      if let row = byID[id], seen.insert(id).inserted {
+        ordered.append(row)
+      }
+    }
+    for row in navigable where seen.insert(row.id).inserted {
+      ordered.append(row)
+    }
+    return ordered
+  }
+
+  private static func flattenOutlineRows(_ rows: [OutlineRow], into result: inout [OutlineRow]) {
+    for row in rows {
+      result.append(row)
+      flattenOutlineRows(row.children, into: &result)
+    }
   }
 
   public func toggleCapture(_ id: UUID) {

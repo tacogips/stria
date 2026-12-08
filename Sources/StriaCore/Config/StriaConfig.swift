@@ -34,7 +34,9 @@ private enum AgentConfigCodingKeys: String, CodingKey {
   case vendor, model, apiKeyEnvironment, neighborPages, maxImages, maxContextCharacters, systemPrompt, timeoutSeconds, credentials,
     autoSummarize
 }
-private enum StriaConfigCodingKeys: String, CodingKey { case version, render, ocr, agent, summary, sync, voice }
+private enum DefaultModelConfigCodingKeys: String, CodingKey { case vendor, model }
+private enum TagConfigCodingKeys: String, CodingKey { case vendor, model, timeoutSeconds }
+private enum StriaConfigCodingKeys: String, CodingKey { case version, render, defaultModel, ocr, agent, summary, tags, sync, voice }
 
 public struct StriaConfig: Codable, Equatable, Sendable {
   public struct RenderConfig: Codable, Equatable, Sendable {
@@ -161,30 +163,138 @@ public struct StriaConfig: Codable, Equatable, Sendable {
     }
   }
 
+  public struct DefaultModelConfig: Codable, Equatable, Sendable {
+    public var vendor: String?
+    public var model: String?
+
+    public var isConfigured: Bool { vendor != nil }
+
+    public init(vendor: String? = nil, model: String? = nil) {
+      self.vendor = vendor
+      self.model = model
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: DefaultModelConfigCodingKeys.self)
+      self.init(vendor: try decodeOptional(String.self, key: .vendor, in: c, defaultValue: nil),
+                model: try decodeOptional(String.self, key: .model, in: c, defaultValue: nil))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var c = encoder.container(keyedBy: DefaultModelConfigCodingKeys.self)
+      try c.encode(vendor, forKey: .vendor)
+      try c.encode(model, forKey: .model)
+    }
+
+    public func validate() throws(StriaError) {
+      if let vendor, !KnownVendors.gateway.contains(vendor) {
+        throw .config("Unknown default AI vendor '\(vendor)'")
+      }
+    }
+  }
+
+  public struct TagConfig: Codable, Equatable, Sendable {
+    public var vendor: String?
+    public var model: String?
+    public var timeoutSeconds: Int
+
+    public var isConfigured: Bool { vendor != nil }
+
+    public init(vendor: String? = nil, model: String? = nil, timeoutSeconds: Int = 120) {
+      self.vendor = vendor
+      self.model = model
+      self.timeoutSeconds = timeoutSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: TagConfigCodingKeys.self)
+      self.init(vendor: try decodeOptional(String.self, key: .vendor, in: c, defaultValue: nil),
+                model: try decodeOptional(String.self, key: .model, in: c, defaultValue: nil),
+                timeoutSeconds: try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 120)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var c = encoder.container(keyedBy: TagConfigCodingKeys.self)
+      try c.encode(vendor, forKey: .vendor)
+      try c.encode(model, forKey: .model)
+      try c.encode(timeoutSeconds, forKey: .timeoutSeconds)
+    }
+
+    public func validate() throws(StriaError) {
+      guard (10...3600).contains(timeoutSeconds) else {
+        throw .config("Configuration values are outside their allowed ranges")
+      }
+      if let vendor, !KnownVendors.gateway.contains(vendor) {
+        throw .config("Unknown tag vendor '\(vendor)'")
+      }
+    }
+  }
+
   public var version: Int
   public var render: RenderConfig
+  public var defaultModel: DefaultModelConfig
   public var ocr: OCRConfig
   public var agent: AgentConfig
   public var sync: SyncConfig
   public var voice: VoiceConfig
   public var summary: SummaryConfig
+  public var tags: TagConfig
   public static let defaults = StriaConfig(
     version: 1, render: .init(dpi: 150, imageFormat: .heic, quality: 0.75, maxPixelDimension: 4096),
     ocr: .init(vendor: nil, model: nil, apiKeyEnvironment: nil, concurrency: 2, prompt: nil),
     agent: .init(vendor: nil, model: nil, apiKeyEnvironment: nil, neighborPages: 1, maxImages: 4, maxContextCharacters: 60_000, systemPrompt: nil)
   )
 
-  public init(version: Int = 1, render: RenderConfig, ocr: OCRConfig, agent: AgentConfig, summary: SummaryConfig = SummaryConfig(), sync: SyncConfig = SyncConfig(), voice: VoiceConfig = VoiceConfig()) {
-    self.version = version; self.render = render; self.ocr = ocr; self.agent = agent; self.summary = summary; self.sync = sync; self.voice = voice
+  public var effectiveAgentSelection: AgentSelection? {
+    if let vendor = agent.vendor { return AgentSelection(vendor: vendor, model: agent.model) }
+    if let vendor = defaultModel.vendor { return AgentSelection(vendor: vendor, model: defaultModel.model) }
+    return nil
+  }
+
+  public var effectiveSummarySelection: AgentSelection? {
+    if let vendor = summary.vendor { return AgentSelection(vendor: vendor, model: summary.model) }
+    if let vendor = defaultModel.vendor { return AgentSelection(vendor: vendor, model: defaultModel.model) }
+    return nil
+  }
+
+  public var effectiveOCRSelection: AgentSelection? {
+    if let vendor = ocr.vendor { return AgentSelection(vendor: vendor, model: ocr.model) }
+    if let vendor = defaultModel.vendor { return AgentSelection(vendor: vendor, model: defaultModel.model) }
+    return nil
+  }
+
+  public var effectiveTagSelection: AgentSelection? {
+    if let vendor = tags.vendor { return AgentSelection(vendor: vendor, model: tags.model) }
+    if let vendor = defaultModel.vendor { return AgentSelection(vendor: vendor, model: defaultModel.model) }
+    return nil
+  }
+
+  public var effectiveOCRConfig: OCRConfig {
+    if ocr.isConfigured { return ocr }
+    guard let vendor = defaultModel.vendor else { return ocr }
+    var resolved = ocr
+    resolved.vendor = vendor
+    resolved.model = defaultModel.model
+    resolved.apiKeyEnvironment = agent.credential(for: vendor)
+    return resolved
+  }
+
+  public init(version: Int = 1, render: RenderConfig, defaultModel: DefaultModelConfig = DefaultModelConfig(),
+              ocr: OCRConfig, agent: AgentConfig, summary: SummaryConfig = SummaryConfig(),
+              tags: TagConfig = TagConfig(), sync: SyncConfig = SyncConfig(), voice: VoiceConfig = VoiceConfig()) {
+    self.version = version; self.render = render; self.defaultModel = defaultModel
+    self.ocr = ocr; self.agent = agent; self.summary = summary; self.tags = tags; self.sync = sync; self.voice = voice
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: StriaConfigCodingKeys.self)
     let defaults = Self.defaults
     self.init(version: try c.decodeIfPresent(Int.self, forKey: .version) ?? defaults.version,
               render: try c.decodeIfPresent(RenderConfig.self, forKey: .render) ?? defaults.render,
+              defaultModel: try c.decodeIfPresent(DefaultModelConfig.self, forKey: .defaultModel) ?? defaults.defaultModel,
               ocr: try c.decodeIfPresent(OCRConfig.self, forKey: .ocr) ?? defaults.ocr,
               agent: try c.decodeIfPresent(AgentConfig.self, forKey: .agent) ?? defaults.agent,
               summary: try c.decodeIfPresent(SummaryConfig.self, forKey: .summary) ?? defaults.summary,
+              tags: try c.decodeIfPresent(TagConfig.self, forKey: .tags) ?? defaults.tags,
               sync: try c.decodeIfPresent(SyncConfig.self, forKey: .sync) ?? defaults.sync,
               voice: try c.decodeIfPresent(VoiceConfig.self, forKey: .voice) ?? defaults.voice)
   }
@@ -199,6 +309,7 @@ public struct StriaConfig: Codable, Equatable, Sendable {
           (0...5).contains(ocr.formatRetries) else {
       throw .config("Configuration values are outside their allowed ranges")
     }
+    try defaultModel.validate()
     if let vendor = ocr.vendor, !KnownVendors.gateway.contains(vendor), vendor != KnownVendors.pdfTextLayer {
       throw .config("Unknown OCR vendor '\(vendor)'")
     }
@@ -206,6 +317,7 @@ public struct StriaConfig: Codable, Equatable, Sendable {
       throw .config("Unknown agent vendor '\(vendor)'")
     }
     try summary.validate()
+    try tags.validate()
     try sync.validate()
     try voice.validate()
     for name in [ocr.apiKeyEnvironment, agent.apiKeyEnvironment].compactMap({ $0 }) + Array(agent.credentials.values) {

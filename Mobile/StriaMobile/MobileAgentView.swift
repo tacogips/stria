@@ -380,7 +380,7 @@ struct MobileSummaryView: View {
         Button("Summarize Pages…") { runSheet = true }.disabled(!model.library.summaryConfigured)
       }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
     }
-    .task(id: "\(reader.currentPage)-\(model.library.summaryRevision)-\(model.syncRevision)") {
+    .task(id: "\(reader.currentPage)-\(model.library.summaryRevision)-\(model.library.tagRevision)-\(model.syncRevision)") {
       record = await model.library.pageSummary(documentId: reader.documentId, page: reader.currentPage)
       tags = await model.library.pageInfo(documentId: reader.documentId, page: reader.currentPage)?.ocrTags ?? []
     }

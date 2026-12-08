@@ -6,7 +6,8 @@ struct OCRCoordinator: Sendable {
 
   func run(documentId: String, selection: OCRSelection,
            onProgress: @Sendable (OCRProgress) -> Void = { _ in }) async throws -> OCRRunSummary {
-    if let vendor = library.environment.config.ocr.vendor {
+    let ocrConfig = library.environment.config.effectiveOCRConfig
+    if let vendor = ocrConfig.vendor {
       try KnownVendors.requireAvailable(vendor, platform: library.environment.platform)
     }
     guard let document = try await library.store.document(id: documentId) else {
@@ -14,7 +15,7 @@ struct OCRCoordinator: Sendable {
     }
     let pages = try await selectedPages(documentId: documentId, selection: selection)
     let initialCounts = try await library.store.ocrCounts(documentId: documentId)
-    guard library.environment.config.ocr.isConfigured else {
+    guard ocrConfig.isConfigured else {
       return OCRRunSummary(docId: documentId, processed: [], done: initialCounts.done, failed: initialCounts.failed,
                            pending: initialCounts.pending, failures: [], unavailableReason: Self.notConfiguredReason)
     }
@@ -83,7 +84,7 @@ struct OCRCoordinator: Sendable {
       imageURL = try cache.expand(docId: document.id, page: page, image: image)
     }
 
-    let config = library.environment.config.ocr
+    let config = library.environment.config.effectiveOCRConfig
     let settings = ServiceSettings(ocr: config)
     let start = library.environment.clock()
     let runId = UUID().uuidString

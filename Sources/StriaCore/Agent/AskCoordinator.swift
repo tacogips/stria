@@ -89,8 +89,10 @@ struct AskCoordinator: Sendable {
     if let stored = try await store.meta(AgentSelection.vendorKey), !stored.isEmpty {
       return AgentSelection(vendor: stored, model: try await store.meta(AgentSelection.modelKey))
     }
-    guard let vendor = environment.config.agent.vendor else { throw StriaError.serviceUnavailable(Self.notConfiguredReason) }
-    return AgentSelection(vendor: vendor, model: environment.config.agent.model)
+    guard let fallback = environment.config.effectiveAgentSelection else {
+      throw StriaError.serviceUnavailable(Self.notConfiguredReason)
+    }
+    return fallback
   }
 
   /// The configured (or default) prompt, plus the Stria tools section when

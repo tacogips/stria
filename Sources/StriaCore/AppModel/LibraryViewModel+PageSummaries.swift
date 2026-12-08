@@ -51,7 +51,7 @@ public struct PageSummaryRunReport: Equatable, Sendable {
 }
 
 public extension LibraryViewModel {
-  var summaryConfigured: Bool { library.environment.config.summary.isConfigured }
+  var summaryConfigured: Bool { library.environment.config.effectiveSummarySelection != nil }
   var summaryRunsAfterOCR: Bool { library.environment.config.summary.autoRunAfterOCR }
   var summaryLanguage: String { library.environment.config.summary.language }
 
@@ -59,9 +59,8 @@ public extension LibraryViewModel {
 
   /// "Codex CLI (gpt-6-luna)" style text for the summary run sheet.
   var summaryVendorDescription: String {
-    let config = library.environment.config.summary
-    guard let vendor = config.vendor else { return "no vendor" }
-    return "\(SettingsViewModel.displayName(for: vendor)) (\(config.model ?? "no model"))"
+    guard let selection = library.environment.config.effectiveSummarySelection else { return "no vendor" }
+    return "\(SettingsViewModel.displayName(for: selection.vendor)) (\(selection.model ?? "no model"))"
   }
 
   /// The page's OCR state and tags (the state decides whether it can be summarized).
