@@ -1,16 +1,17 @@
+import AppKit
 import SwiftUI
 import StriaCore
 import UniformTypeIdentifiers
 
 struct RootView: View {
   @Bindable var model: AppModel
-  @State private var isImporting = false
+  @State private var isPresentingOpenPanel = false
 
   var body: some View {
     Group {
       switch model.route {
       case .library:
-        LibraryView(model: model)
+        LibraryView(model: model, onImport: presentOpenPanel)
       case .reader:
         if let reader = model.reader, let agent = model.agent {
           ReaderView(model: model, reader: reader, agent: agent)
@@ -19,15 +20,7 @@ struct RootView: View {
         }
       }
     }
-    .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
-      switch result {
-      case .success(let urls):
-        beginImport(urls)
-      case .failure(let error):
-        model.library.alert = error.localizedDescription
-      }
-    }
-    .focusedSceneValue(\.striaImport, { isImporting = true })
+    .focusedSceneValue(\.striaImport, presentOpenPanel)
     .focusedSceneValue(\.striaLibrary, { Task { await model.showLibrary() } })
     .task {
       await model.library.refresh()
@@ -35,6 +28,30 @@ struct RootView: View {
       if ProcessInfo.processInfo.environment["STRIA_SNAPSHOT_OPEN"] != nil, let first = model.library.rows.first {
         await model.open(documentId: first.id)
       }
+    }
+  }
+
+  /// Uses a native `NSOpenPanel` sheet instead of SwiftUI's `.fileImporter`,
+  /// which is slow and prone to missed presentations in a non-sandboxed macOS app.
+  private func presentOpenPanel() {
+    guard !isPresentingOpenPanel else { return }
+    isPresentingOpenPanel = true
+    let panel = NSOpenPanel()
+    panel.title = "Import PDFs"
+    panel.prompt = "Import"
+    panel.allowedContentTypes = [.pdf]
+    panel.allowsMultipleSelection = true
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    let handleResult: (NSApplication.ModalResponse) -> Void = { response in
+      isPresentingOpenPanel = false
+      guard response == .OK, !panel.urls.isEmpty else { return }
+      beginImport(panel.urls)
+    }
+    if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+      panel.beginSheetModal(for: window, completionHandler: handleResult)
+    } else {
+      panel.begin(completionHandler: handleResult)
     }
   }
 

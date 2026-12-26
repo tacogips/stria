@@ -39,16 +39,22 @@ struct LeftPaneView: View {
         .onChange(of: reader.currentPage) { _, page in proxy.scrollTo(page) }
       }
     } else {
-      ScrollViewReader { proxy in
-        List(selection: outlineSelection) {
-          ForEach(reader.outlineRows) { row in
-            OutlineRowView(row: row, expandedIDs: $expandedIDs)
-          }
+      VStack(spacing: 0) {
+        MacRecentOutlineStrip(rows: reader.outlineRowsByRecency, currentOutlineNodeID: reader.currentOutlineNodeID) { row in
+          reader.selectOutlineRow(row)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .onAppear { revealCurrentSection(proxy) }
-        .onChange(of: reader.currentOutlineNodeID) { _, _ in revealCurrentSection(proxy) }
+        Divider()
+        ScrollViewReader { proxy in
+          List(selection: outlineSelection) {
+            ForEach(reader.outlineRows) { row in
+              OutlineRowView(row: row, expandedIDs: $expandedIDs)
+            }
+          }
+          .listStyle(.plain)
+          .scrollContentBackground(.hidden)
+          .onAppear { revealCurrentSection(proxy) }
+          .onChange(of: reader.currentOutlineNodeID) { _, _ in revealCurrentSection(proxy) }
+        }
       }
     }
   }
@@ -59,8 +65,8 @@ struct LeftPaneView: View {
     Binding(
       get: { reader.currentOutlineNodeID },
       set: { id in
-        guard let id, let page = Self.page(for: id, in: reader.outlineRows) else { return }
-        reader.goToPage(page)
+        guard let id, let row = Self.row(for: id, in: reader.outlineRows) else { return }
+        reader.selectOutlineRow(row)
       }
     )
   }
@@ -75,12 +81,99 @@ struct LeftPaneView: View {
     DispatchQueue.main.async { withAnimation { proxy.scrollTo(id, anchor: .center) } }
   }
 
-  private static func page(for id: String, in rows: [OutlineRow]) -> Int? {
+  private static func row(for id: String, in rows: [OutlineRow]) -> OutlineRow? {
     for row in rows {
-      if row.id == id { return row.page }
-      if let page = page(for: id, in: row.children) { return page }
+      if row.id == id { return row }
+      if let found = Self.row(for: id, in: row.children) { return found }
     }
     return nil
+  }
+}
+
+private struct MacRecentOutlineStrip: View {
+  let rows: [OutlineRow]
+  let currentOutlineNodeID: String?
+  let onSelect: (OutlineRow) -> Void
+  @State private var expanded = false
+  @State private var stripWidth: CGFloat = 0
+
+  private static let chipSlotWidth: CGFloat = 88
+  private static let moreSlotWidth: CGFloat = 34
+  private static let horizontalPadding: CGFloat = 20
+
+  private var availableRowWidth: CGFloat { max(0, stripWidth - Self.horizontalPadding) }
+  private var allFitCapacity: Int { max(1, Int((availableRowWidth + 6) / Self.chipSlotWidth)) }
+  private var hasOverflow: Bool { stripWidth > 0 && rows.count > allFitCapacity }
+  private var collapsedCapacity: Int {
+    max(1, Int((max(0, availableRowWidth - Self.moreSlotWidth) + 6) / Self.chipSlotWidth))
+  }
+
+  var body: some View {
+    if !rows.isEmpty {
+      Group {
+        if expanded && hasOverflow {
+          LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 76, maximum: 130), spacing: 6)],
+            alignment: .leading,
+            spacing: 6
+          ) {
+            ForEach(rows) { row in chip(row) }
+            moreButton
+          }
+        } else {
+          HStack(spacing: 6) {
+            let visible = hasOverflow ? Array(rows.prefix(collapsedCapacity)) : rows
+            ForEach(visible) { row in chip(row) }
+            if hasOverflow { moreButton }
+            Spacer(minLength: 0)
+          }
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.bottom, 8)
+      .background(
+        GeometryReader { proxy in
+          Color.clear
+            .onAppear { stripWidth = proxy.size.width }
+            .onChange(of: proxy.size.width) { _, width in stripWidth = width }
+        }
+      )
+      .onChange(of: rows.count) { _, _ in
+        if !hasOverflow { expanded = false }
+      }
+    }
+  }
+
+  private func chip(_ row: OutlineRow) -> some View {
+    let selected = row.id == currentOutlineNodeID
+    return Button { onSelect(row) } label: {
+      Text(row.title)
+        .font(.caption.weight(selected ? .semibold : .medium))
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .foregroundStyle(selected ? Color.white : Color.primary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .frame(maxWidth: 104, alignment: .leading)
+        .background(selected ? Flat.userBubble : Flat.panel, in: Capsule())
+        .overlay { Capsule().stroke(Flat.border.opacity(0.5), lineWidth: 1) }
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var moreButton: some View {
+    Button {
+      withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+    } label: {
+      Image(systemName: expanded ? "chevron.up" : "ellipsis")
+        .font(.caption.weight(.bold))
+        .foregroundStyle(expanded ? Color.white : Color.accentColor)
+        .frame(width: 26, height: 24)
+        .background(expanded ? Flat.userBubble : Flat.panel, in: Capsule())
+        .overlay { Capsule().stroke(Flat.border.opacity(0.5), lineWidth: 1) }
+    }
+    .buttonStyle(.plain)
+    .help(expanded ? "Show fewer outline items" : "Show more outline items")
   }
 }
 
@@ -111,6 +204,7 @@ private struct OutlineRowView: View {
 
   private var label: some View {
     Text(row.title)
+      .lineLimit(1)
       .foregroundStyle(row.page == nil ? Color.secondary : Color.primary)
       .frame(maxWidth: .infinity, alignment: .leading)
   }

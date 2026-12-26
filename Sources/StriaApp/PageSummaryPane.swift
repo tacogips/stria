@@ -224,7 +224,7 @@ struct PageSummaryPane: View {
     record = await library.pageSummary(documentId: reader.documentId, page: page)
     let info = await library.pageInfo(documentId: reader.documentId, page: page)
     ocrStatus = info?.ocrStatus
-    tags = info?.ocrStatus == .done ? info?.ocrTags ?? [] : []
+    tags = info?.ocrTags ?? []
     loaded = true
   }
 }

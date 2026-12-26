@@ -95,8 +95,10 @@ struct OCRRunSheet: View {
 extension SettingsViewModel {
   /// "Claude Code (claude-sonnet-5-5)" style text for OCR confirmations.
   var ocrVendorDescription: String {
-    let name = SettingsViewModel.displayName(for: ocrVendor)
-    guard SettingsViewModel.needsModel(ocrVendor) else { return name }
-    return "\(name) (\(ocrModel.isEmpty ? "no model" : ocrModel))"
+    let effectiveVendor = ocrVendor == SettingsViewModel.notConfigured ? defaultVendor : ocrVendor
+    let effectiveModel = ocrVendor == SettingsViewModel.notConfigured ? defaultModel : ocrModel
+    let name = SettingsViewModel.displayName(for: effectiveVendor)
+    guard SettingsViewModel.needsModel(effectiveVendor) else { return name }
+    return "\(name) (\(effectiveModel.isEmpty ? "no model" : effectiveModel))"
   }
 }

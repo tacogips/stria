@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
   @Bindable var model: AppModel
-  @FocusedValue(\.striaImport) private var importAction
+  var onImport: () -> Void = {}
   @State private var availableWidth: CGFloat = 1100
   @State private var selection: String?
   @State private var pendingRemoval: LibraryRow?
@@ -141,7 +141,7 @@ struct LibraryView: View {
   }
 
   private var importButton: some View {
-    Button { importAction?() } label: {
+    Button(action: onImport) {
       if availableWidth < 540 {
         Label("Import PDF", systemImage: "plus").labelStyle(.iconOnly)
       } else {
@@ -197,7 +197,7 @@ struct LibraryView: View {
     } description: {
       Text("Import a PDF or drop one into this window.")
     } actions: {
-      Button { importAction?() } label: { Label("Import PDF", systemImage: "plus") }
+      Button(action: onImport) { Label("Import PDF", systemImage: "plus") }
         .buttonStyle(.borderedProminent)
         .tint(Flat.ink)
     }

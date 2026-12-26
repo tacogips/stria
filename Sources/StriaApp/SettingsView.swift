@@ -60,11 +60,16 @@ struct SettingsView: View {
 
   private var textForm: some View {
     Form {
+      defaultModelSection
       Section("OCR") {
         Picker("Vendor", selection: $settings.ocrVendor) {
-          ForEach(settings.ocrVendorOptions, id: \.self) { vendor in
-            Text(SettingsViewModel.displayName(for: vendor)).tag(vendor)
-          }
+          Text(settings.defaultVendor == SettingsViewModel.notConfigured
+               ? SettingsViewModel.displayName(for: SettingsViewModel.notConfigured)
+               : "Default (\(SettingsViewModel.displayName(for: settings.defaultVendor)))")
+            .tag(SettingsViewModel.notConfigured)
+          Text(SettingsViewModel.displayName(for: KnownVendors.pdfTextLayer))
+            .tag(KnownVendors.pdfTextLayer)
+          VendorPickerGroups(options: settings.ocrVendorOptions)
         }
         .pickerStyle(.menu)
         .onChange(of: settings.ocrVendor) { _, _ in settings.applySuggestions(ocr: true) }
@@ -110,8 +115,62 @@ struct SettingsView: View {
           """)
       }
       PageSummarySettingsSection(settings: settings)
+      tagExtractionSection
     }
     .formStyle(.grouped)
+  }
+
+  private var defaultModelSection: some View {
+    Section {
+      Picker("Vendor", selection: $settings.defaultVendor) {
+        Text(SettingsViewModel.displayName(for: SettingsViewModel.notConfigured))
+          .tag(SettingsViewModel.notConfigured)
+        VendorPickerGroups(options: settings.defaultVendorOptions)
+      }
+      .pickerStyle(.menu)
+      .onChange(of: settings.defaultVendor) { _, _ in settings.applyDefaultModelSuggestions() }
+      if SettingsViewModel.needsModel(settings.defaultVendor) {
+        ModelField(settings: settings, vendor: settings.defaultVendor, model: $settings.defaultModel) {
+          await settings.fetchModels(vendor: settings.defaultVendor,
+                                     apiKeyEnvironment: settings.credentials[settings.defaultVendor] ?? "")
+        }
+      }
+      if KnownVendors.cliVendors.contains(settings.defaultVendor) {
+        Text("Uses your local \(SettingsViewModel.displayName(for: settings.defaultVendor)) subscription login via agent-gateway.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    } header: {
+      Text("Default AI Model")
+    } footer: {
+      Text("""
+        Used automatically for AI Chat, Tag Extraction, Page Summaries, and OCR unless overridden below. \
+        On Mac, you can choose either a Subscription CLI (Claude Code, Codex, Cursor) via agent-gateway or an API vendor.
+        """)
+    }
+  }
+
+  private var tagExtractionSection: some View {
+    Section {
+      Picker("Vendor", selection: $settings.tagVendor) {
+        Text(settings.defaultVendor == SettingsViewModel.notConfigured
+             ? SettingsViewModel.displayName(for: SettingsViewModel.notConfigured)
+             : "Default (\(SettingsViewModel.displayName(for: settings.defaultVendor)))")
+          .tag(SettingsViewModel.notConfigured)
+        VendorPickerGroups(options: settings.tagVendorOptions)
+      }
+      .pickerStyle(.menu)
+      .onChange(of: settings.tagVendor) { _, _ in settings.applyTagSuggestions() }
+      if SettingsViewModel.needsModel(settings.tagVendor) {
+        ModelField(settings: settings, vendor: settings.tagVendor, model: $settings.tagModel) {
+          await settings.fetchModels(vendor: settings.tagVendor,
+                                     apiKeyEnvironment: settings.credentials[settings.tagVendor] ?? "")
+        }
+      }
+    } header: {
+      Text("Tag Extraction")
+    } footer: {
+      Text("Leave unset to use the Default AI Model (or on-device keyword extraction if no default model is configured).")
+    }
   }
 
   private var agentForm: some View {
@@ -232,5 +291,36 @@ struct ModelField: View {
 
   private func refreshOptions() {
     options = settings.modelOptions(for: vendor, current: custom ? "" : model)
+  }
+}
+
+/// Groups selectable gateway vendors into Subscription (CLI via agent-gateway)
+/// and API Key sections on macOS.
+struct VendorPickerGroups: View {
+  let options: [String]
+
+  private var subscriptionVendors: [String] {
+    options.filter { KnownVendors.cliVendors.contains($0) }
+  }
+
+  private var apiVendors: [String] {
+    options.filter { KnownVendors.apiKeyVendors.contains($0) }
+  }
+
+  var body: some View {
+    if !subscriptionVendors.isEmpty {
+      Section("Subscription (CLI via agent-gateway)") {
+        ForEach(subscriptionVendors, id: \.self) { vendor in
+          Text(SettingsViewModel.displayName(for: vendor)).tag(vendor)
+        }
+      }
+    }
+    if !apiVendors.isEmpty {
+      Section("API Key") {
+        ForEach(apiVendors, id: \.self) { vendor in
+          Text(SettingsViewModel.displayName(for: vendor)).tag(vendor)
+        }
+      }
+    }
   }
 }

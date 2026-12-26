@@ -10,9 +10,11 @@ struct PageSummarySettingsSection: View {
     Section {
       Toggle("Summarize each page after OCR", isOn: $settings.summaryAutoRun)
       Picker("Vendor", selection: $settings.summaryVendor) {
-        ForEach(settings.summaryVendorOptions, id: \.self) { vendor in
-          Text(SettingsViewModel.displayName(for: vendor)).tag(vendor)
-        }
+        Text(settings.defaultVendor == SettingsViewModel.notConfigured
+             ? SettingsViewModel.displayName(for: SettingsViewModel.notConfigured)
+             : "Default (\(SettingsViewModel.displayName(for: settings.defaultVendor)))")
+          .tag(SettingsViewModel.notConfigured)
+        VendorPickerGroups(options: settings.summaryVendorOptions)
       }
       .pickerStyle(.menu)
       .onChange(of: settings.summaryVendor) { _, _ in settings.applySummarySuggestions() }

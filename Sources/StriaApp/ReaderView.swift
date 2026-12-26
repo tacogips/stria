@@ -22,6 +22,8 @@ struct ReaderView: View {
   @State private var availableWidth: CGFloat = CGFloat(AgentPaneWidth.max)
   @State private var showPageSheet = false
   @State private var showShortcutHelp = false
+  @State private var showTagsSheet = false
+  @State private var capturesStripHidden = false
   /// The document's library row while the OCR run sheet is open.
   @State private var ocrRow: LibraryRow?
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -88,7 +90,25 @@ struct ReaderView: View {
           .background(Flat.canvas)
       }
       VStack(spacing: 0) {
+        if !reader.captures.isEmpty && !capturesStripHidden {
+          MacCaptureStrip(reader: reader) {
+            capturesStripHidden = true
+          }
+        }
+        if let activeCapture = reader.activeCapture {
+          MacCapturePane(reader: reader, capture: activeCapture)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          Divider()
+        }
         PDFKitView(reader: reader)
+          .overlay(alignment: .topTrailing) {
+            if !reader.captures.isEmpty && capturesStripHidden {
+              MacCaptureRevealPill(count: reader.captures.count) {
+                capturesStripHidden = false
+              }
+              .padding(10)
+            }
+          }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         if availableWidth < 1000 && compactAgent {
           Divider()
@@ -147,6 +167,8 @@ struct ReaderView: View {
             libraryButton
             sidebarButton
             PageFieldView(reader: reader, compact: true)
+            captureButton
+            tagsButton
             ocrButton
             agentButton
           }
@@ -164,6 +186,8 @@ struct ReaderView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
           summaryIndicator
+          captureButton
+          tagsButton
           ocrButton
           agentButton
         }
@@ -180,6 +204,9 @@ struct ReaderView: View {
     }
     .sheet(isPresented: $showShortcutHelp) {
       ShortcutHelpSheet(isPresented: $showShortcutHelp)
+    }
+    .sheet(isPresented: $showTagsSheet) {
+      MacTagsSheet(library: model.library, reader: reader)
     }
     .task { await agent.reloadHistory() }
     .onAppear {
@@ -249,6 +276,25 @@ struct ReaderView: View {
           : model.library.ocrConfigured
           ? "Run OCR on this page, a page range, the remaining pages or all pages (Cmd-Shift-O)"
           : "Choose an OCR vendor in Settings first (Agent > Settings…)")
+  }
+
+  private var captureButton: some View {
+    Button {
+      capturesStripHidden = false
+      reader.requestCapture()
+    } label: {
+      Label("Capture View", systemImage: "camera.viewfinder").labelStyle(.iconOnly)
+    }
+    .accessibilityLabel("Capture Visible Screen")
+    .help("Capture the currently visible PDF area for split comparison and AI context")
+  }
+
+  private var tagsButton: some View {
+    Button { showTagsSheet = true } label: {
+      Label("Tags", systemImage: "tag").labelStyle(.iconOnly)
+    }
+    .accessibilityLabel("Tags")
+    .help("Extract and browse page and book tags")
   }
 
   private var sidebarButton: some View {

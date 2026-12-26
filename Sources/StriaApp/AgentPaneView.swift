@@ -154,6 +154,18 @@ struct AgentPaneView: View {
         .help("Go to page \(page), where this chat started (s or Cmd-Shift-J)")
         .accessibilityLabel("Go to Chat Start Page")
       }
+      Button {
+        agent.newChat()
+        agent.requestInputFocus()
+      } label: {
+        Label("Clear", systemImage: "square.and.pencil")
+          .labelStyle(.titleAndIcon)
+          .font(.caption)
+      }
+      .buttonStyle(.plain)
+      .disabled(agent.inFlight)
+      .help("Clear this chat and start a new conversation")
+      .accessibilityLabel("Clear Chat")
     }
     .padding(.horizontal)
     .padding(.vertical, 4)
@@ -164,22 +176,34 @@ struct AgentPaneView: View {
   private var modelSelector: some View {
     VStack(alignment: .leading, spacing: 4) {
       Menu {
-        ForEach(agent.vendorOptions, id: \.self) { vendor in
-          let availability = agent.availability(of: vendor)
-          Button {
-            Task { await agent.select(vendor: vendor) }
-          } label: {
-            switch availability {
-            case .ready: Text(SettingsViewModel.displayName(for: vendor))
-            case .unavailableOnThisPlatform: Text(KnownVendors.platformUnavailableReason)
-            case .needsCredentialName: Text("\(SettingsViewModel.displayName(for: vendor)) (no API key variable in Settings)")
-            case .missingKey(let name): Text("\(SettingsViewModel.displayName(for: vendor)) (\(name) not set)")
+        let subscriptionVendors = agent.vendorOptions.filter { KnownVendors.cliVendors.contains($0) }
+        let apiVendors = agent.vendorOptions.filter { KnownVendors.apiKeyVendors.contains($0) }
+        if !subscriptionVendors.isEmpty {
+          Section("Subscription (CLI via agent-gateway)") {
+            ForEach(subscriptionVendors, id: \.self) { vendor in
+              vendorMenuButton(vendor)
             }
           }
-          .disabled(!availability.isReady)
+        }
+        if !apiVendors.isEmpty {
+          Section("API Key") {
+            ForEach(apiVendors, id: \.self) { vendor in
+              vendorMenuButton(vendor)
+            }
+          }
         }
       } label: {
-        Text(agent.selectedVendor.map { SettingsViewModel.displayName(for: $0) } ?? "Choose vendor…")
+        HStack(spacing: 4) {
+          if let vendor = agent.selectedVendor {
+            if KnownVendors.cliVendors.contains(vendor) {
+              Text("\(SettingsViewModel.displayName(for: vendor)) · Subscription")
+            } else {
+              Text(SettingsViewModel.displayName(for: vendor))
+            }
+          } else {
+            Text("Choose vendor…")
+          }
+        }
       }
       .menuStyle(.borderlessButton)
       .lineLimit(1)
@@ -199,6 +223,21 @@ struct AgentPaneView: View {
       }
     }
     .font(.caption)
+  }
+
+  private func vendorMenuButton(_ vendor: String) -> some View {
+    let availability = agent.availability(of: vendor)
+    return Button {
+      Task { await agent.select(vendor: vendor) }
+    } label: {
+      switch availability {
+      case .ready: Text(SettingsViewModel.displayName(for: vendor))
+      case .unavailableOnThisPlatform: Text(KnownVendors.platformUnavailableReason)
+      case .needsCredentialName: Text("\(SettingsViewModel.displayName(for: vendor)) (no API key variable in Settings)")
+      case .missingKey(let name): Text("\(SettingsViewModel.displayName(for: vendor)) (\(name) not set)")
+      }
+    }
+    .disabled(!availability.isReady)
   }
 
   /// Shown above the composer when the selection cannot be used.

@@ -197,7 +197,7 @@ public final class LibraryViewModel {
 
   /// Whether OCR and the agent have a vendor; the library banner points to
   /// Settings while either is missing.
-  public var ocrConfigured: Bool { library.environment.config.ocr.isConfigured }
+  public var ocrConfigured: Bool { library.environment.config.effectiveOCRConfig.isConfigured }
   public var agentConfigured: Bool { library.environment.config.agent.isConfigured }
   public var ocrRunsAutomatically: Bool { library.environment.config.ocr.autoRunOnImport }
 
